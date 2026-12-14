@@ -37,6 +37,6 @@ curl -fsSL https://raw.githubusercontent.com/shuaihu-hao/macos-agent/main/MacOSA
 
 ## 3 步上手
 
-1. **配置模型**：点击顶部菜单栏 `✨` 图标 → **设置模型与 API Key...**，选择 OpenAI / DeepSeek / 本地 Ollama 并填入 Key。
+1. **配置模型**：点击顶部菜单栏 **MacOSAgent** 图标 → **设置模型与 API Key...**，选择 OpenAI / DeepSeek / 本地 Ollama 并填入 Key。
 2. **开启辅助功能权限**：在「系统设置 → 隐私与安全性 → 辅助功能」中勾选 **`MacOSAgent`**，即可自动抓取选区并支持一键回填。
 3. **开始划词提问**：在任意应用中选中一段文字，按下默认快捷键 **`⌥⇧Space`**（可在设置页自由录制修改），立即体验。
