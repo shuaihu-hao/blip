@@ -231,7 +231,7 @@ struct AgentFloatingView: View {
 
     private var headerBar: some View {
         HStack(spacing: 8) {
-            Image(systemName: "sparkles")
+            Image(systemName: "sparkle.magnifyingglass")
                 .foregroundStyle(.tint)
             if let ctx = viewModel.context {
                 Text(ctx.sourceAppName)

@@ -1,4 +1,8 @@
-# ✨ MacOSAgent
+<p align="center">
+  <img src="MacOSAgentCore/assets/AppIcon.png" width="112" height="112" alt="MacOSAgent Icon" />
+</p>
+
+<h1 align="center">MacOSAgent</h1>
 
 **选中文字，按一下快捷键，AI 就在光标旁回答你。**
 
