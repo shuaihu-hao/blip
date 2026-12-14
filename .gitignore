@@ -1,0 +1,8 @@
+.DS_Store
+.build/
+MacOSAgentCore/.build/
+MacOSAgentCore/.swiftpm/
+MacOSAgentCore/dist/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+DerivedData/
