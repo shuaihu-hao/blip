@@ -61,7 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setupMenuBar() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "sparkle.magnifyingglass", accessibilityDescription: "macOS Agent")
+        item.button?.image = Self.makeCustomMenuBarIcon()
+        item.button?.image?.accessibilityDescription = "MacOSAgent"
 
         let menu = NSMenu()
         let triggerItem = NSMenuItem(
@@ -78,6 +79,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(NSMenuItem(title: "退出", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         item.menu = menu
         statusItem = item
+    }
+
+    /// Draws a crisp 18x18 template menu bar icon echoing the 3-bar + optical prism AppIcon silhouette.
+    private static func makeCustomMenuBarIcon() -> NSImage {
+        let size = NSSize(width: 18, height: 18)
+        let image = NSImage(size: size, flipped: false) { _ in
+            NSColor.labelColor.setFill()
+
+            // Top short reading bar
+            NSBezierPath(roundedRect: NSRect(x: 1.5, y: 12.2, width: 8.0, height: 2.2), xRadius: 1.1, yRadius: 1.1).fill()
+
+            // Middle highlighted long bar (slightly thicker & bold)
+            NSBezierPath(roundedRect: NSRect(x: 1.5, y: 7.7, width: 14.5, height: 2.6), xRadius: 1.3, yRadius: 1.3).fill()
+
+            // Bottom short reading bar
+            NSBezierPath(roundedRect: NSRect(x: 1.5, y: 3.4, width: 6.2, height: 2.2), xRadius: 1.1, yRadius: 1.1).fill()
+
+            // Crisp diagonal prism / cursor blade intersecting on the right
+            let prism = NSBezierPath()
+            prism.move(to: NSPoint(x: 14.2, y: 15.8))
+            prism.line(to: NSPoint(x: 16.4, y: 15.8))
+            prism.line(to: NSPoint(x: 12.1, y: 2.2))
+            prism.line(to: NSPoint(x: 9.8, y: 2.2))
+            prism.close()
+
+            // Cut a clean subtle gap around the prism so it reads sharply at 18pt
+            NSGraphicsContext.current?.compositingOperation = .clear
+            prism.lineWidth = 1.6
+            prism.stroke()
+
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            NSColor.labelColor.setFill()
+            prism.fill()
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 
     // MARK: - Floating Panel & Hotkey

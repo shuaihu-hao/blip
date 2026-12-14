@@ -231,8 +231,14 @@ struct AgentFloatingView: View {
 
     private var headerBar: some View {
         HStack(spacing: 8) {
-            Image(systemName: "sparkle.magnifyingglass")
-                .foregroundStyle(.tint)
+            ZStack {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Color.primary.opacity(0.1))
+                    .frame(width: 18, height: 18)
+                Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.orange)
+            }
             if let ctx = viewModel.context {
                 Text(ctx.sourceAppName)
                     .font(.caption.weight(.semibold))
