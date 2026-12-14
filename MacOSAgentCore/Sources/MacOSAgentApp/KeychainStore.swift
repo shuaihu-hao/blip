@@ -1,39 +1,34 @@
 import Foundation
 import MacOSAgentCore
-import Security
+import os
 
-enum KeychainStore {
-    private static let service = "com.macosagent.credentials"
-
-    static func save(_ value: String, account: String) {
-        let data = Data(value.utf8)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-        SecItemDelete(query as CFDictionary)
-
-        guard !value.isEmpty else { return }
-        var insert = query
-        insert[kSecValueData as String] = data
-        SecItemAdd(insert as CFDictionary, nil)
+/// Stores API credentials in a user-only (0600) Application Support file so ad-hoc signed builds
+/// never trigger repeated macOS Login Keychain password prompts across upgrades.
+enum CredentialStore {
+    private static var fileURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return appSupport
+            .appendingPathComponent("MacOSAgent", isDirectory: true)
+            .appendingPathComponent("credentials.json")
     }
 
-    static func load(account: String) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else {
+    static func save(apiKey: String) {
+        let dir = fileURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let payload = ["llm_api_key": apiKey]
+        guard let data = try? JSONEncoder().encode(payload) else { return }
+        try? data.write(to: fileURL, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+    }
+
+    static func loadAPIKey() -> String? {
+        guard let data = try? Data(contentsOf: fileURL),
+              let dict = try? JSONDecoder().decode([String: String].self, from: data),
+              let key = dict["llm_api_key"],
+              !key.isEmpty else {
             return nil
         }
-        return String(data: data, encoding: .utf8)
+        return key
     }
 }
 
@@ -42,13 +37,35 @@ enum KeychainStore {
 final class AppSettingsStore {
     static let shared = AppSettingsStore()
 
+    private struct Snapshot: Sendable {
+        var baseURL: String
+        var model: String
+        var apiKey: String
+    }
+
+    private nonisolated let snapshotLock = OSAllocatedUnfairLock(initialState: Snapshot(
+        baseURL: "https://api.openai.com/v1",
+        model: "gpt-4o-mini",
+        apiKey: ""
+    ))
+
     var baseURLString: String {
-        didSet { UserDefaults.standard.set(baseURLString, forKey: "agent.baseURL") }
+        didSet {
+            UserDefaults.standard.set(baseURLString, forKey: "agent.baseURL")
+            syncSnapshot()
+        }
     }
     var modelName: String {
-        didSet { UserDefaults.standard.set(modelName, forKey: "agent.modelName") }
+        didSet {
+            UserDefaults.standard.set(modelName, forKey: "agent.modelName")
+            syncSnapshot()
+        }
     }
-    var apiKey: String = ""
+    var apiKey: String = "" {
+        didSet {
+            syncSnapshot()
+        }
+    }
     var saveFeedback: String?
     var hotkeyCombo: HotkeyCombo {
         didSet {
@@ -70,29 +87,28 @@ final class AppSettingsStore {
         } else {
             self.hotkeyCombo = .defaultCombo
         }
-        self.apiKey = KeychainStore.load(account: "llm_api_key")
+        self.apiKey = CredentialStore.loadAPIKey()
             ?? ProcessInfo.processInfo.environment["OPENAI_API_KEY"]
             ?? ""
+        syncSnapshot()
     }
 
     func saveAPIKey() {
-        KeychainStore.save(apiKey.trimmingCharacters(in: .whitespacesAndNewlines), account: "llm_api_key")
-        saveFeedback = "已保存至 Keychain ✓"
+        let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        apiKey = trimmed
+        CredentialStore.save(apiKey: trimmed)
+        syncSnapshot()
+        saveFeedback = "已安全保存 ✓"
     }
 
-    nonisolated func makeProviderSnapshot() -> (baseURL: String, model: String, apiKey: String) {
-        let baseURL = UserDefaults.standard.string(forKey: "agent.baseURL") ?? "https://api.openai.com/v1"
-        let model = UserDefaults.standard.string(forKey: "agent.modelName") ?? "gpt-4o-mini"
-        let key = KeychainStore.load(account: "llm_api_key")
-            ?? ProcessInfo.processInfo.environment["OPENAI_API_KEY"]
-            ?? ""
-        return (baseURL, model, key)
+    private func syncSnapshot() {
+        let snap = Snapshot(baseURL: baseURLString, model: modelName, apiKey: apiKey)
+        snapshotLock.withLock { $0 = snap }
     }
 
     nonisolated func buildProvider() -> (any LLMProvider)? {
-        let snap = makeProviderSnapshot()
+        let snap = snapshotLock.withLock { $0 }
         guard let url = URL(string: snap.baseURL), !snap.model.isEmpty else { return nil }
-        // Local Ollama/MLX endpoints do not require an API key; cloud endpoints do.
         let isLocal = url.host == "localhost" || url.host == "127.0.0.1"
         guard isLocal || !snap.apiKey.isEmpty else { return nil }
 
