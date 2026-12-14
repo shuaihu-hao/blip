@@ -202,6 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.isReleasedWhenClosed = false
             settingsWindow = window
         }
+        AppSettingsStore.shared.clearTransientFeedback()
         NSApp.activate(ignoringOtherApps: true)
         settingsWindow?.makeKeyAndOrderFront(nil)
     }
@@ -224,6 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 private struct SettingsView: View {
     @Bindable var settings: AppSettingsStore
     @State private var showPlainKey = false
+    @State private var isAccessibilityGranted = PermissionManager.shared.isAccessibilityGranted
 
     var body: some View {
         Form {
@@ -260,6 +262,10 @@ private struct SettingsView: View {
                         Text(feedback)
                             .font(.caption)
                             .foregroundStyle(.green)
+                    } else if settings.hasUnsavedAPIKey {
+                        Text("有未保存的修改")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
                     }
                     Spacer()
                     Button("保存 API Key") {
@@ -298,8 +304,12 @@ private struct SettingsView: View {
 
             Section("系统权限") {
                 HStack {
-                    Text(PermissionManager.shared.isAccessibilityGranted ? "辅助功能：已授权" : "辅助功能：未授权")
+                    Text(isAccessibilityGranted ? "辅助功能：已授权" : "辅助功能：未授权")
                     Spacer()
+                    Button("刷新状态") {
+                        isAccessibilityGranted = PermissionManager.shared.isAccessibilityGranted
+                    }
+                    .controlSize(.small)
                     Button("打开系统设置") {
                         PermissionManager.shared.openAccessibilitySettings()
                     }
@@ -308,6 +318,10 @@ private struct SettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: 520, height: 540)
+        .onAppear {
+            settings.clearTransientFeedback()
+            isAccessibilityGranted = PermissionManager.shared.isAccessibilityGranted
+        }
     }
 }
 

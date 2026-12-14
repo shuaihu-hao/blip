@@ -63,10 +63,20 @@ final class AppSettingsStore {
     }
     var apiKey: String = "" {
         didSet {
+            if apiKey != savedAPIKey {
+                saveFeedbackTask?.cancel()
+                saveFeedback = nil
+            }
             syncSnapshot()
         }
     }
+    private var savedAPIKey: String = ""
+    private var saveFeedbackTask: Task<Void, Never>?
     var saveFeedback: String?
+
+    var hasUnsavedAPIKey: Bool {
+        apiKey.trimmingCharacters(in: .whitespacesAndNewlines) != savedAPIKey
+    }
     var hotkeyCombo: HotkeyCombo {
         didSet {
             if let data = try? JSONEncoder().encode(hotkeyCombo) {
@@ -87,18 +97,36 @@ final class AppSettingsStore {
         } else {
             self.hotkeyCombo = .defaultCombo
         }
-        self.apiKey = CredentialStore.loadAPIKey()
+        let loadedKey = CredentialStore.loadAPIKey()
             ?? ProcessInfo.processInfo.environment["OPENAI_API_KEY"]
             ?? ""
+        self.savedAPIKey = loadedKey
+        self.apiKey = loadedKey
         syncSnapshot()
     }
 
     func saveAPIKey() {
         let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        savedAPIKey = trimmed
         apiKey = trimmed
         CredentialStore.save(apiKey: trimmed)
         syncSnapshot()
-        saveFeedback = "已安全保存 ✓"
+        showTemporarySaveFeedback("已安全保存 ✓")
+    }
+
+    func clearTransientFeedback() {
+        saveFeedbackTask?.cancel()
+        saveFeedback = nil
+    }
+
+    private func showTemporarySaveFeedback(_ message: String) {
+        saveFeedbackTask?.cancel()
+        saveFeedback = message
+        saveFeedbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            guard !Task.isCancelled else { return }
+            self?.saveFeedback = nil
+        }
     }
 
     private func syncSnapshot() {
