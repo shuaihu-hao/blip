@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="MacOSAgentCore/assets/AppIcon.png" width="112" height="112" alt="MacOSAgent Icon" />
+  <img src="MacOSAgentCore/assets/AppIcon.png?v=2" width="112" height="112" alt="MacOSAgent Icon" />
 </p>
 
 <h1 align="center">MacOSAgent</h1>
