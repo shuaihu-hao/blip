@@ -192,12 +192,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openSettings() {
         if settingsWindow == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 560, height: 690),
-                styleMask: [.titled, .closable, .resizable],
+                contentRect: NSRect(x: 0, y: 0, width: 560, height: 495),
+                styleMask: [.titled, .closable],
                 backing: .buffered,
                 defer: false
             )
-            window.minSize = NSSize(width: 520, height: 620)
             window.title = "Blip 设置"
             window.center()
             window.contentView = NSHostingView(rootView: SettingsView(
@@ -227,126 +226,346 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 // MARK: - Settings View
 
+// MARK: - 3-Tab Zero-Scroll Settings View
+
+private enum SettingsTab: String, CaseIterable, Identifiable {
+    case model
+    case prefs
+    case system
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .model: return "模型"
+        case .prefs: return "偏好与提示词"
+        case .system: return "权限"
+        }
+    }
+
+    var iconName: String {
+        switch self {
+        case .model: return "sparkles"
+        case .prefs: return "slider.horizontal.3"
+        case .system: return "shield"
+        }
+    }
+}
+
 private struct SettingsView: View {
     @Bindable var settings: AppSettingsStore
     let memoryStore: SessionMemoryStore
+
+    @State private var selectedTab: SettingsTab = .model
     @State private var showPlainKey = false
+    @State private var showAdvancedURL = false
+    @State private var isTestingConnection = false
+    @State private var connectionMessage: String?
+    @State private var connectionSucceeded = false
     @State private var isAccessibilityGranted = PermissionManager.shared.isAccessibilityGranted
     @State private var memoryCount: Int = 0
 
     var body: some View {
-        Form {
-            Section("模型服务商（各自独立保存配置与 API Key）") {
-                HStack(spacing: 8) {
-                    ForEach(ModelProviderID.allCases) { provider in
-                        ProviderPillButton(
-                            title: provider.displayName,
-                            isSelected: settings.activeProvider == provider,
-                            isConfigured: settings.hasSavedKey(for: provider)
-                        ) {
-                            settings.selectProvider(provider)
-                        }
+        VStack(spacing: 0) {
+            // Top 3-Tab Segmented Navigation
+            HStack(spacing: 4) {
+                ForEach(SettingsTab.allCases) { tab in
+                    SettingsTabButton(
+                        title: tab.title,
+                        iconName: tab.iconName,
+                        isSelected: selectedTab == tab
+                    ) {
+                        selectedTab = tab
                     }
                 }
-                .padding(.vertical, 2)
+            }
+            .padding(4)
+            .background(Color.secondary.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            .padding(.bottom, 12)
 
-                TextField("Base URL", text: $settings.baseURLString, prompt: Text(settings.activeProvider.defaultBaseURL))
-                TextField("Model 名称", text: $settings.modelName, prompt: Text(settings.activeProvider.defaultModel))
+            Divider()
 
-                if settings.activeProvider.requiresAPIKey {
-                    HStack(spacing: 8) {
-                        if showPlainKey {
-                            TextField("API Key", text: $settings.apiKey, prompt: Text("sk-..."))
-                        } else {
-                            SecureField("API Key", text: $settings.apiKey, prompt: Text("sk-..."))
-                        }
+            // Active Tab Content (Zero-Scroll Fixed Canvas)
+            Group {
+                switch selectedTab {
+                case .model:
+                    modelTabView
+                case .prefs:
+                    prefsTabView
+                case .system:
+                    systemTabView
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .frame(width: 560, height: 495)
+        .onAppear {
+            settings.clearTransientFeedback()
+            showAdvancedURL = (settings.activeProvider == .custom)
+            refreshSystemState()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshSystemState()
+        }
+    }
 
-                        Button {
-                            showPlainKey.toggle()
-                        } label: {
-                            Image(systemName: showPlainKey ? "eye.slash" : "eye")
-                                .frame(width: 24, height: 22)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderless)
-                        .help(showPlainKey ? "隐藏" : "显示明文")
+    // MARK: - Tab 1: Model
 
-                        Button("粘贴") {
-                            if let text = NSPasteboard.general.string(forType: .string) {
-                                settings.apiKey = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                                settings.saveAPIKey()
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
+    private var modelTabView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("选择服务商（配置与 Key 各自独立）")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if let feedback = settings.saveFeedback {
+                    Text(feedback)
+                        .font(.caption)
+                        .foregroundStyle(.green)
+                        .transition(.opacity)
+                }
+            }
+
+            // 4 Provider Cards
+            HStack(spacing: 8) {
+                ForEach(ModelProviderID.allCases) { provider in
+                    ProviderCardButton(
+                        title: provider.displayName,
+                        statusText: statusLabel(for: provider),
+                        isReady: settings.hasSavedKey(for: provider) && provider.requiresAPIKey,
+                        isSelected: settings.activeProvider == provider
+                    ) {
+                        settings.selectProvider(provider)
+                        showAdvancedURL = (provider == .custom)
+                        connectionMessage = nil
                     }
+                }
+            }
 
-                    HStack {
-                        if let feedback = settings.saveFeedback {
-                            Label(feedback, systemImage: "checkmark.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.green)
-                        } else if settings.hasUnsavedAPIKey {
-                            Label("有未保存的修改", systemImage: "exclamationmark.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                        } else if settings.hasSavedKey(for: settings.activeProvider) {
-                            Text("当前使用 \(settings.activeProvider.displayName) 独立凭证")
-                                .font(.caption)
+            // Unified Left-Aligned Inputs Card
+            VStack(alignment: .leading, spacing: 12) {
+                if settings.activeProvider.requiresAPIKey {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text("API Key")
+                                .font(.caption.weight(.medium))
+                            Spacer()
+                            Text("仅存于本机 0600 私有文件")
+                                .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
-                        Spacer()
-                        Button("保存 API Key") {
-                            settings.saveAPIKey()
+
+                        HStack(spacing: 6) {
+                            Group {
+                                if showPlainKey {
+                                    TextField("sk-...", text: $settings.apiKey)
+                                } else {
+                                    SecureField("sk-...", text: $settings.apiKey)
+                                }
+                            }
+                            .textFieldStyle(.plain)
+                            .font(.system(.callout, design: .monospaced))
+
+                            Button {
+                                showPlainKey.toggle()
+                            } label: {
+                                Image(systemName: showPlainKey ? "eye.slash" : "eye")
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 22, height: 20)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .help(showPlainKey ? "隐藏" : "显示明文")
+
+                            Button("粘贴") {
+                                if let text = NSPasteboard.general.string(forType: .string) {
+                                    settings.apiKey = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    settings.saveAPIKey()
+                                }
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .disabled(!settings.hasUnsavedAPIKey && settings.hasSavedKey(for: settings.activeProvider))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color(nsColor: .textBackgroundColor))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                        )
                     }
                 } else {
-                    Label("本地 Ollama 无需 API Key，确保本机 Ollama 服务已启动即可", systemImage: "checkmark.shield")
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.shield")
+                            .foregroundStyle(.secondary)
+                        Text("本地 Ollama 无需 API Key，确保本机 ollama serve 正在运行即可。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(nsColor: .textBackgroundColor))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                    )
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Model 名称")
+                        .font(.caption.weight(.medium))
+                    TextField(settings.activeProvider.defaultModel, text: $settings.modelName)
+                        .textFieldStyle(.plain)
+                        .font(.system(.callout, design: .monospaced))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(Color(nsColor: .textBackgroundColor))
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                        )
+                }
+
+                // Collapsible Advanced Base URL
+                VStack(alignment: .leading, spacing: 6) {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            showAdvancedURL.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: showAdvancedURL ? "chevron.down" : "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                            Text("高级：自定义接口地址（Base URL）")
+                                .font(.caption)
+                        }
+                        .foregroundStyle(.secondary)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if showAdvancedURL {
+                        TextField(settings.activeProvider.defaultBaseURL, text: $settings.baseURLString)
+                            .textFieldStyle(.plain)
+                            .font(.system(.callout, design: .monospaced))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(Color(nsColor: .textBackgroundColor))
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                            )
+                    }
+                }
+            }
+            .padding(14)
+            .background(Color.secondary.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+
+            Spacer(minLength: 0)
+
+            // Footer: Auto-save status + Connectivity Test
+            HStack {
+                if let msg = connectionMessage {
+                    Text(msg)
+                        .font(.caption)
+                        .foregroundStyle(connectionSucceeded ? .green : .red)
+                } else {
+                    Text("修改后自动保存，切换服务商互不覆盖")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-            }
-
-            Section("触发快捷键") {
-                HotkeyRecorderRow(
-                    combo: $settings.hotkeyCombo,
-                    onRecordingChanged: { recording in
-                        settings.onRecordingStateChanged?(recording)
-                    }
-                )
-            }
-
-            Section("输出风格与多会话关联") {
-                Picker("回答风格", selection: $settings.responseStyle) {
-                    ForEach(ResponseStyle.allCases) { style in
-                        Text(style.displayName).tag(style)
-                    }
+                Spacer()
+                Button(isTestingConnection ? "测试中..." : "测试连通性") {
+                    runConnectionTest()
                 }
-                .pickerStyle(.segmented)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isTestingConnection)
+            }
+        }
+    }
+
+    // MARK: - Tab 2: Preferences & System Prompt
+
+    private var prefsTabView: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Card 1: Hotkey
+            HotkeyRecorderRow(
+                combo: $settings.hotkeyCombo,
+                onRecordingChanged: { recording in
+                    settings.onRecordingStateChanged?(recording)
+                }
+            )
+            .padding(13)
+            .background(Color.secondary.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+
+            // Card 2: Response Style + Spacious Multi-line Prompt
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("回答风格")
+                            .font(.callout.weight(.medium))
+                        Text(styleSubtitle(settings.responseStyle))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("", selection: $settings.responseStyle) {
+                        ForEach(ResponseStyle.allCases) { style in
+                            Text(style.displayName).tag(style)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 200)
+                }
+
+                Divider()
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("自定义系统提示词（可选，支持多行）")
+                        Text("自定义系统提示词（可选）")
+                            .font(.caption.weight(.medium))
                         Spacer()
                         if !settings.customSystemPrompt.isEmpty {
                             Text("\(settings.customSystemPrompt.count) 字")
-                                .font(.caption)
+                                .font(.caption2)
                                 .foregroundStyle(.secondary)
                             Button("清空") {
                                 settings.customSystemPrompt = ""
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
+                            .buttonStyle(.plain)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        } else {
+                            Text("支持多行规则，追加在全局指令之后")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
                         }
                     }
 
                     ZStack(alignment: .topLeading) {
                         if settings.customSystemPrompt.isEmpty {
-                            Text("例如：\n1. 始终用中文回答，保留英文专业术语\n2. 遇到代码优先给出时间复杂度和边界风险")
-                                .font(.callout)
+                            Text("例如：\n1. 始终用中文回答，保留英文专业术语\n2. 代码片段优先给出复杂度和边界风险")
+                                .font(.caption)
                                 .foregroundStyle(.tertiary)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 7)
@@ -358,17 +577,46 @@ private struct SettingsView: View {
                             .padding(.horizontal, 4)
                             .padding(.vertical, 4)
                     }
-                    .frame(minHeight: 76, maxHeight: 110)
+                    .frame(height: 82)
                     .background(Color(nsColor: .textBackgroundColor))
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
                     )
                 }
+            }
+            .padding(13)
+            .background(Color.secondary.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+
+            // Card 3: Multi-session Memory (Two unambiguous rows)
+            VStack(spacing: 10) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("多会话智能关联")
+                            .font(.callout.weight(.medium))
+                        Text("划词时自动结合近期相似的历史摘要")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle("", isOn: $settings.enableSessionMemory)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                }
+
+                Divider()
 
                 HStack {
-                    Toggle("自动关联相似历史会话（已存 \(memoryCount) 条）", isOn: $settings.enableSessionMemory)
+                    Text("本地已存 \(memoryCount) 条历史记忆")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Spacer()
                     Button("清空记忆") {
                         Task {
@@ -381,83 +629,200 @@ private struct SettingsView: View {
                     .disabled(memoryCount == 0)
                 }
             }
-
-            Section("系统权限") {
-                HStack(spacing: 8) {
-                    Label(
-                        isAccessibilityGranted ? "辅助功能：已授权" : "辅助功能：未授权",
-                        systemImage: isAccessibilityGranted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
-                    )
-                    .foregroundStyle(isAccessibilityGranted ? .green : .orange)
-                    Spacer()
-                    Button("刷新状态") {
-                        isAccessibilityGranted = PermissionManager.shared.isAccessibilityGranted
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    Button("打开系统设置") {
-                        PermissionManager.shared.openAccessibilitySettings()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                }
-            }
+            .padding(13)
+            .background(Color.secondary.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
         }
-        .formStyle(.grouped)
-        .frame(minWidth: 540, minHeight: 640)
-        .onAppear {
-            settings.clearTransientFeedback()
-            isAccessibilityGranted = PermissionManager.shared.isAccessibilityGranted
-            Task {
-                memoryCount = await memoryStore.count()
+    }
+
+    // MARK: - Tab 3: Permissions & About
+
+    private var systemTabView: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(isAccessibilityGranted ? Color.green : Color.orange)
+                            .frame(width: 8, height: 8)
+                        Text(isAccessibilityGranted ? "辅助功能权限：已授权" : "辅助功能权限：未授权")
+                            .font(.callout.weight(.semibold))
+                    }
+                    Text("用于跨应用读取选中文本与选区坐标。切回设置窗口时自动检测，无需手动刷新。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("打开系统设置") {
+                    PermissionManager.shared.openAccessibilitySettings()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(14)
+            .background(Color.secondary.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(nsColor: .textBackgroundColor))
+                        .frame(width: 40, height: 40)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                        )
+                    Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color.accentColor)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Blip v1.1.0")
+                        .font(.callout.weight(.semibold))
+                    Text("选中文字，闪现一下，秒答即收")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("GitHub 主页") {
+                    if let url = URL(string: "https://github.com/shuaihu-hao/blip") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(14)
+            .background(Color.secondary.opacity(0.06))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+
+            Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func statusLabel(for provider: ModelProviderID) -> String {
+        if !provider.requiresAPIKey { return "免 Key" }
+        return settings.hasSavedKey(for: provider) ? "已配置" : "未配置"
+    }
+
+    private func styleSubtitle(_ style: ResponseStyle) -> String {
+        switch style {
+        case .concise: return "直奔核心、无客套，解释 ≤120 字"
+        case .balanced: return "结构清晰、重点突出、篇幅适中"
+        case .detailed: return "详尽系统讲解，必要时附带示例"
+        }
+    }
+
+    private func refreshSystemState() {
+        isAccessibilityGranted = PermissionManager.shared.isAccessibilityGranted
+        Task {
+            memoryCount = await memoryStore.count()
+        }
+    }
+
+    private func runConnectionTest() {
+        isTestingConnection = true
+        connectionMessage = "正在测试连通性..."
+        connectionSucceeded = false
+        Task {
+            let result = await settings.testConnection()
+            isTestingConnection = false
+            switch result {
+            case .success(let ms):
+                connectionSucceeded = true
+                connectionMessage = "✓ 连接成功（延迟 \(ms)ms）"
+            case .failure(let error):
+                connectionSucceeded = false
+                connectionMessage = "连接失败：\(error.localizedDescription)"
             }
         }
     }
 }
 
-private struct ProviderPillButton: View {
+private struct SettingsTabButton: View {
     let title: String
+    let iconName: String
     let isSelected: Bool
-    let isConfigured: Bool
     let action: () -> Void
     @State private var isHovering = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Circle()
-                    .fill(isConfigured ? Color.green : Color.secondary.opacity(0.35))
-                    .frame(width: 6, height: 6)
+                Image(systemName: iconName)
+                    .font(.caption.weight(.medium))
                 Text(title)
-                    .font(.callout.weight(isSelected ? .semibold : .regular))
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.caption2.weight(.bold))
-                }
+                    .font(.caption.weight(isSelected ? .semibold : .medium))
             }
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 14)
             .padding(.vertical, 6)
-            .padding(.horizontal, 8)
             .background(
                 isSelected
-                    ? Color.accentColor.opacity(0.16)
-                    : (isHovering ? Color.primary.opacity(0.06) : Color.secondary.opacity(0.08))
+                    ? Color(nsColor: .controlBackgroundColor)
+                    : (isHovering ? Color.primary.opacity(0.05) : Color.clear)
             )
-            .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .shadow(color: isSelected ? Color.black.opacity(0.08) : .clear, radius: 2, y: 1)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
+    }
+}
+
+private struct ProviderCardButton: View {
+    let title: String
+    let statusText: String
+    let isReady: Bool
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                Text(statusText)
+                    .font(.caption2)
+                    .foregroundStyle(isReady ? Color.green : Color.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                isSelected
+                    ? Color.accentColor.opacity(0.14)
+                    : (isHovering ? Color.primary.opacity(0.05) : Color.secondary.opacity(0.06))
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(
-                        isSelected ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.10),
-                        lineWidth: isSelected ? 1.2 : 1
+                        isSelected ? Color.accentColor : Color.primary.opacity(0.10),
+                        lineWidth: isSelected ? 1.5 : 1
                     )
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { hovering in
-            isHovering = hovering
-        }
+        .onHover { isHovering = $0 }
     }
 }
 

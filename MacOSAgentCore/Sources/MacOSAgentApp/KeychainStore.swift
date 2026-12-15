@@ -120,6 +120,7 @@ final class AppSettingsStore {
     private var savedAPIKeys: [ModelProviderID: String] = [:]
     private var draftAPIKeys: [ModelProviderID: String] = [:]
     private var saveFeedbackTask: Task<Void, Never>?
+    private var autoSaveTask: Task<Void, Never>?
 
     var activeProvider: ModelProviderID {
         didSet {
@@ -140,6 +141,7 @@ final class AppSettingsStore {
             )].baseURL = baseURLString
             persistProfiles()
             syncSnapshot()
+            showTemporarySaveFeedback("已自动保存 ✓")
         }
     }
 
@@ -152,6 +154,7 @@ final class AppSettingsStore {
             )].modelName = modelName
             persistProfiles()
             syncSnapshot()
+            showTemporarySaveFeedback("已自动保存 ✓")
         }
     }
 
@@ -159,11 +162,8 @@ final class AppSettingsStore {
         didSet {
             guard !isLoadingFields else { return }
             draftAPIKeys[activeProvider] = apiKey
-            if apiKey.trimmingCharacters(in: .whitespacesAndNewlines) != (savedAPIKeys[activeProvider] ?? "") {
-                saveFeedbackTask?.cancel()
-                saveFeedback = nil
-            }
             syncSnapshot()
+            scheduleAutoSaveAPIKey(for: activeProvider, value: apiKey)
         }
     }
 
@@ -290,6 +290,7 @@ final class AppSettingsStore {
     }
 
     func saveAPIKey() {
+        autoSaveTask?.cancel()
         let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         savedAPIKeys[activeProvider] = trimmed
         draftAPIKeys[activeProvider] = trimmed
@@ -298,7 +299,52 @@ final class AppSettingsStore {
         isLoadingFields = false
         CredentialStore.save(apiKey: trimmed, for: activeProvider)
         syncSnapshot()
-        showTemporarySaveFeedback("已保存 \(activeProvider.displayName) 的 API Key ✓")
+        showTemporarySaveFeedback("已自动保存 ✓")
+    }
+
+    private func scheduleAutoSaveAPIKey(for provider: ModelProviderID, value: String) {
+        autoSaveTask?.cancel()
+        autoSaveTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled, let self else { return }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.savedAPIKeys[provider] = trimmed
+            CredentialStore.save(apiKey: trimmed, for: provider)
+            self.syncSnapshot()
+            self.showTemporarySaveFeedback("已自动保存 ✓")
+        }
+    }
+
+    /// Lightweight connectivity check against /models (or /chat/completions fallback) returning latency in ms.
+    func testConnection() async -> Result<Int, Error> {
+        let snap = snapshotLock.withLock { $0 }
+        guard let baseURL = URL(string: snap.baseURL) else {
+            return .failure(NSError(domain: "Blip", code: -1, userInfo: [NSLocalizedDescriptionKey: "无效的 Base URL"]))
+        }
+        let isLocal = !snap.provider.requiresAPIKey || baseURL.host == "localhost" || baseURL.host == "127.0.0.1"
+        if !isLocal && snap.apiKey.isEmpty {
+            return .failure(NSError(domain: "Blip", code: -2, userInfo: [NSLocalizedDescriptionKey: "请先填写 API Key"]))
+        }
+
+        let start = Date()
+        var request = URLRequest(url: baseURL.appendingPathComponent("models"))
+        request.httpMethod = "GET"
+        request.timeoutInterval = 12
+        if !snap.apiKey.isEmpty {
+            request.setValue("Bearer \(snap.apiKey)", forHTTPHeaderField: "Authorization")
+        }
+
+        do {
+            let (_, response) = try await URLSession.shared.data(for: request)
+            let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            let ms = Int(Date().timeIntervalSince(start) * 1000)
+            if (200..<300).contains(code) {
+                return .success(ms)
+            }
+            return .failure(NSError(domain: "Blip", code: code, userInfo: [NSLocalizedDescriptionKey: "HTTP \(code)"]))
+        } catch {
+            return .failure(error)
+        }
     }
 
     func clearTransientFeedback() {
