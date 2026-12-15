@@ -63,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupMenuBar() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = Self.makeCustomMenuBarIcon()
-        item.button?.image?.accessibilityDescription = "MacOSAgent"
+        item.button?.image?.accessibilityDescription = "Blip"
 
         let menu = NSMenu()
         let triggerItem = NSMenuItem(
@@ -197,7 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 backing: .buffered,
                 defer: false
             )
-            window.title = "macOS Agent 设置"
+            window.title = "Blip 设置"
             window.center()
             window.contentView = NSHostingView(rootView: SettingsView(
                 settings: AppSettingsStore.shared,

@@ -8,6 +8,13 @@ enum CredentialStore {
     private static var fileURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         return appSupport
+            .appendingPathComponent("Blip", isDirectory: true)
+            .appendingPathComponent("credentials.json")
+    }
+
+    private static var legacyFileURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        return appSupport
             .appendingPathComponent("MacOSAgent", isDirectory: true)
             .appendingPathComponent("credentials.json")
     }
@@ -22,13 +29,15 @@ enum CredentialStore {
     }
 
     static func loadAPIKey() -> String? {
-        guard let data = try? Data(contentsOf: fileURL),
-              let dict = try? JSONDecoder().decode([String: String].self, from: data),
-              let key = dict["llm_api_key"],
-              !key.isEmpty else {
-            return nil
+        for url in [fileURL, legacyFileURL] {
+            if let data = try? Data(contentsOf: url),
+               let dict = try? JSONDecoder().decode([String: String].self, from: data),
+               let key = dict["llm_api_key"],
+               !key.isEmpty {
+                return key
+            }
         }
-        return key
+        return nil
     }
 }
 

@@ -1,18 +1,18 @@
 <p align="center">
-  <img src="MacOSAgentCore/assets/AppIcon.png?v=2" width="112" height="112" alt="MacOSAgent Icon" />
+  <img src="MacOSAgentCore/assets/AppIcon.png?v=2" width="112" height="112" alt="Blip Icon" />
 </p>
 
-<h1 align="center">MacOSAgent</h1>
+<h1 align="center">Blip</h1>
 
-**选中文字，按一下快捷键，AI 就在光标旁回答你。**
+**选中文字，闪现一下，秒答即收。**
 
-专为 macOS 打造的极速划词 AI 助手——不用复制粘贴、不用切换浏览器标签、不打断当前专注流。无论你在读英文论文、看技术文档、写代码还是聊消息，划一下词，语义解释、地道翻译、内容提炼与深度追问一气呵成。
+专为 macOS 打造的极速划词 AI 助手——不用复制粘贴、不用切换浏览器标签、不打断当前专注流。无论你在读英文论文、看技术文档、写代码还是聊消息，划一下词、按一下快捷键，语义解释、地道翻译、要点提炼与多轮追问一气呵成。
 
 ---
 
 ## 为什么好用？
 
-* **⚡ 划词即问，零切换成本**：在任意应用中选中文字，按下快捷键，悬浮窗直接在光标旁弹出，看完按 `ESC` 瞬间收起。
+* **⚡ 闪现即答，零切换成本**：在任意应用中选中文字，按下快捷键，悬浮窗直接在光标旁闪现，看完按 `ESC` 瞬间收起。
 * **🎯 覆盖高频快捷场景**：
   * **语义解释**：看不懂的专业术语、复杂长难句、陌生代码片段，默认**极简凝练模式**直奔核心。
   * **翻译与润色**：中英互译更贴合语境，改写润色后可一键复制。
@@ -28,16 +28,16 @@
 
 ### 方式一：终端一键安装并启动（推荐）
 ```bash
-curl -fsSL https://raw.githubusercontent.com/shuaihu-hao/macos-agent/main/MacOSAgentCore/scripts/install-remote.sh | bash
+curl -fsSL https://raw.githubusercontent.com/shuaihu-hao/blip/main/MacOSAgentCore/scripts/install-remote.sh | bash
 ```
 
 ### 方式二：下载 DMG 安装包
-前往 [Releases](https://github.com/shuaihu-hao/macos-agent/releases/latest) 下载最新版 `MacOSAgent-1.1.0.dmg`，双击后将 `MacOSAgent.app` 拖入 `Applications` 即可。
+前往 [Releases](https://github.com/shuaihu-hao/blip/releases/latest) 下载最新版 `Blip-1.1.0.dmg`，双击后将 `Blip.app` 拖入 `Applications` 即可。
 
 ---
 
 ## 3 步上手
 
-1. **配置模型**：点击顶部菜单栏 **MacOSAgent** 图标 → **设置模型与 API Key...**，选择 OpenAI / DeepSeek / 本地 Ollama 并填入 Key。
-2. **开启辅助功能权限**：在「系统设置 → 隐私与安全性 → 辅助功能」中勾选 **`MacOSAgent`**，即可自动抓取跨应用选中文本。
+1. **配置模型**：点击顶部菜单栏 **Blip** 图标 → **设置模型与 API Key...**，选择 OpenAI / DeepSeek / 本地 Ollama 并填入 Key。
+2. **开启辅助功能权限**：在「系统设置 → 隐私与安全性 → 辅助功能」中勾选 **`Blip`**，即可自动抓取跨应用选中文本。
 3. **开始划词提问**：在任意应用中选中一段文字，按下默认快捷键 **`⌥⇧Space`**（可在设置页自由录制修改），立即体验。

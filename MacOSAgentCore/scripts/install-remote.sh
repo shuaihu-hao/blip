@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO="shuaihu-hao/macos-agent"
-APP_NAME="MacOSAgent"
+REPO="shuaihu-hao/blip"
+APP_NAME="Blip"
 TMP_DIR="$(mktemp -d)"
 DMG_FILE="${TMP_DIR}/${APP_NAME}.dmg"
 MOUNT_POINT="${TMP_DIR}/mnt"

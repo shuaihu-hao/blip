@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_NAME="MacOSAgent"
+APP_NAME="Blip"
 SRC_APP="${ROOT_DIR}/dist/${APP_NAME}.app"
 TARGET_APP="/Applications/${APP_NAME}.app"
 

@@ -293,7 +293,7 @@ struct AgentFloatingView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
             } else {
-                Text("macOS Agent")
+                Text("Blip")
                     .font(.caption.weight(.semibold))
             }
             Spacer()
