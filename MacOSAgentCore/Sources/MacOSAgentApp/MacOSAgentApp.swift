@@ -34,9 +34,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupGlobalHotkey()
     }
 
-    /// Registers standard macOS Edit menu shortcuts (Cmd+C/V/X/A/Z) required for TextField/SecureField.
+    /// Registers standard macOS File/Edit menu shortcuts (Cmd+W/Q/C/V/X/A/Z) for windows and inputs.
     private func setupMainMenu() {
         let mainMenu = NSMenu()
+
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "Blip")
+        appMenu.addItem(withTitle: "Quit Blip", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        let fileMenuItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "File")
+        fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileMenuItem.submenu = fileMenu
+        mainMenu.addItem(fileMenuItem)
+
         let editMenuItem = NSMenuItem()
         let editMenu = NSMenu(title: "Edit")
         editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -48,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
+
         NSApp.mainMenu = mainMenu
     }
 
