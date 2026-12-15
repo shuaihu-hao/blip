@@ -50,7 +50,7 @@ final class AgentFloatingPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        minSize = NSSize(width: 380, height: 220)
+        minSize = NSSize(width: 480, height: 380)
         standardWindowButton(.closeButton)?.isHidden = true
         standardWindowButton(.miniaturizeButton)?.isHidden = true
         standardWindowButton(.zoomButton)?.isHidden = true

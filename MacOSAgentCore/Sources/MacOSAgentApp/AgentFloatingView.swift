@@ -272,7 +272,7 @@ struct AgentFloatingView: View {
 
             footerComposerBar
         }
-        .frame(minWidth: 440, idealWidth: 490, minHeight: 340, idealHeight: 390)
+        .frame(minWidth: 480, idealWidth: 560, minHeight: 380, idealHeight: 450)
         .background(Color(nsColor: .windowBackgroundColor).opacity(0.98))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
