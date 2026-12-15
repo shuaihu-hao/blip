@@ -53,12 +53,18 @@ public final class AgentLoop: Sendable {
     public func runSelectionTurn(
         context: SelectionContext,
         userRequest: String,
-        skill: AgentSkill? = nil
+        skill: AgentSkill? = nil,
+        relatedSessions: [SessionDigest] = [],
+        responseStyle: ResponseStyle = .concise,
+        customSystemPrompt: String = ""
     ) -> AsyncThrowingStream<AgentUIEvent, Error> {
         let initialMessages = promptAssembler.buildInitialMessages(
             context: context,
             userRequest: userRequest,
-            skill: skill
+            skill: skill,
+            relatedSessions: relatedSessions,
+            responseStyle: responseStyle,
+            customSystemPrompt: customSystemPrompt
         )
         let allowedTools = skill?.enabledToolNames.isEmpty == false ? skill?.enabledToolNames : nil
         return run(messages: initialMessages, allowedToolNames: allowedTools)

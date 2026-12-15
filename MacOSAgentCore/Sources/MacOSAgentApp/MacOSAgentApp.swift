@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let hotkeyManager = HotkeyManager()
     private let capture = AXContextCapture()
     private let registry = ToolRegistry(tools: [ReadFileLinesTool(), FetchWebpageTool()])
+    private let memoryStore = SessionMemoryStore(storageURL: SessionMemoryStore.defaultStorageURL())
     private var floatingPanel: AgentFloatingPanel?
     private var panelViewModel: AgentPanelViewModel?
     private var settingsWindow: NSWindow?
@@ -122,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setupFloatingPanel() {
         let settings = AppSettingsStore.shared
-        let vm = AgentPanelViewModel(registry: registry) {
+        let vm = AgentPanelViewModel(registry: registry, memoryStore: memoryStore) {
             settings.buildProvider()
         }
         let panel = AgentFloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 340))
@@ -191,14 +192,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openSettings() {
         if settingsWindow == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 520, height: 540),
+                contentRect: NSRect(x: 0, y: 0, width: 540, height: 640),
                 styleMask: [.titled, .closable],
                 backing: .buffered,
                 defer: false
             )
             window.title = "macOS Agent 设置"
             window.center()
-            window.contentView = NSHostingView(rootView: SettingsView(settings: AppSettingsStore.shared))
+            window.contentView = NSHostingView(rootView: SettingsView(
+                settings: AppSettingsStore.shared,
+                memoryStore: memoryStore
+            ))
             window.isReleasedWhenClosed = false
             settingsWindow = window
         }
@@ -224,8 +228,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 private struct SettingsView: View {
     @Bindable var settings: AppSettingsStore
+    let memoryStore: SessionMemoryStore
     @State private var showPlainKey = false
     @State private var isAccessibilityGranted = PermissionManager.shared.isAccessibilityGranted
+    @State private var memoryCount: Int = 0
 
     var body: some View {
         Form {
@@ -302,6 +308,34 @@ private struct SettingsView: View {
                 )
             }
 
+            Section("输出风格与多会话关联") {
+                Picker("回答风格", selection: $settings.responseStyle) {
+                    ForEach(ResponseStyle.allCases) { style in
+                        Text(style.displayName).tag(style)
+                    }
+                }
+                .pickerStyle(.segmented)
+
+                TextField(
+                    "自定义系统提示词（可选）",
+                    text: $settings.customSystemPrompt,
+                    prompt: Text("例如：始终用中文回答，保留英文专业术语")
+                )
+
+                HStack {
+                    Toggle("自动关联相似历史会话（已存 \(memoryCount) 条）", isOn: $settings.enableSessionMemory)
+                    Spacer()
+                    Button("清空记忆") {
+                        Task {
+                            await memoryStore.clearAll()
+                            memoryCount = 0
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(memoryCount == 0)
+                }
+            }
+
             Section("系统权限") {
                 HStack {
                     Text(isAccessibilityGranted ? "辅助功能：已授权" : "辅助功能：未授权")
@@ -317,10 +351,13 @@ private struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 520, height: 540)
+        .frame(width: 540, height: 640)
         .onAppear {
             settings.clearTransientFeedback()
             isAccessibilityGranted = PermissionManager.shared.isAccessibilityGranted
+            Task {
+                memoryCount = await memoryStore.count()
+            }
         }
     }
 }

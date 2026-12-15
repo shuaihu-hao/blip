@@ -275,4 +275,108 @@ struct AgentCoreTests {
         let output = try await tools[0].execute(argumentsJSON: #"{"msg":"hello"}"#)
         #expect(output == "pong:hello")
     }
+
+    @Test("PromptAssembler injects concise style, custom system prompt, and related_sessions XML")
+    func testPromptAssemblerConciseAndRelatedSessions() {
+        let now = Date()
+        let related = SessionDigest(
+            timestamp: now.addingTimeInterval(-120),
+            groupKey: "app:com.feixiang.app",
+            sourceAppBundleID: "com.feixiang.app",
+            sourceAppName: "飞象",
+            selectedSnippet: "JEPA",
+            userRequest: "精炼解释以下内容",
+            answerSummary: "联合嵌入预测架构，在隐空间预测表征而非像素。"
+        )
+        let context = SelectionContext(
+            selectedText: "World Model",
+            sourceAppBundleID: "com.feixiang.app",
+            sourceAppName: "飞象"
+        )
+        let assembler = PromptAssembler()
+        let messages = assembler.buildInitialMessages(
+            context: context,
+            userRequest: "解释一下",
+            relatedSessions: [related],
+            responseStyle: .concise,
+            customSystemPrompt: "保留英文专有名词",
+            now: now
+        )
+
+        #expect(messages[0].content.contains("极简凝练模式"))
+        #expect(messages[0].content.contains("保留英文专有名词"))
+        #expect(messages[0].content.contains("<related_sessions>"))
+        #expect(messages[1].content.contains("<related_sessions>"))
+        #expect(messages[1].content.contains("selected=\"JEPA\""))
+        #expect(messages[1].content.contains("ago=\"2m\""))
+    }
+
+    @Test("SessionMemoryStore retrieves recent same-app sessions, lexical matches, filters noise, and persists")
+    func testSessionMemoryStoreHybridRetrievalAndPersistence() async throws {
+        let tmpURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("session_memory_test_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+
+        let now = Date()
+        let store = SessionMemoryStore(storageURL: tmpURL)
+
+        // 1. Recent session in Feixiang about JEPA (2 mins ago)
+        let feixiangCtx = SelectionContext(
+            selectedText: "JEPA",
+            sourceAppBundleID: "com.feixiang.app",
+            sourceAppName: "飞象"
+        )
+        await store.record(
+            context: feixiangCtx,
+            userRequest: "解释",
+            answer: "Joint Embedding Predictive Architecture，在隐空间预测表征。",
+            timestamp: now.addingTimeInterval(-120)
+        )
+
+        // 2. Old unrelated session from 3 days ago in Notes
+        let oldNotesCtx = SelectionContext(
+            selectedText: "西红柿炒鸡蛋做法",
+            sourceAppBundleID: "com.apple.Notes",
+            sourceAppName: "Notes"
+        )
+        await store.record(
+            context: oldNotesCtx,
+            userRequest: "总结",
+            answer: "打蛋、炒蛋、加番茄翻炒出汁。",
+            timestamp: now.addingTimeInterval(-86_400 * 3)
+        )
+
+        // Case A: Same app, 2 mins later, lexically different term "LeCun" -> should recall JEPA via context/time proximity
+        let sameAppQuery = SelectionContext(
+            selectedText: "LeCun",
+            sourceAppBundleID: "com.feixiang.app",
+            sourceAppName: "飞象"
+        )
+        let sameAppResults = await store.retrieveRelated(for: sameAppQuery, userRequest: "他是谁", now: now)
+        #expect(sameAppResults.count == 1)
+        #expect(sameAppResults[0].selectedSnippet == "JEPA")
+
+        // Case B: Different app (Safari), lexically similar term "I-JEPA" -> should recall JEPA via lexical overlap
+        let crossAppQuery = SelectionContext(
+            selectedText: "I-JEPA architecture",
+            sourceAppBundleID: "com.apple.Safari",
+            sourceAppName: "Safari"
+        )
+        let crossAppResults = await store.retrieveRelated(for: crossAppQuery, userRequest: "解释", now: now)
+        #expect(crossAppResults.count == 1)
+        #expect(crossAppResults[0].selectedSnippet == "JEPA")
+
+        // Case C: Completely unrelated app & topic -> should NOT recall old Notes cooking digest or JEPA
+        let unrelatedQuery = SelectionContext(
+            selectedText: "Kubernetes Pod Eviction",
+            sourceAppBundleID: "com.microsoft.VSCode",
+            sourceAppName: "VS Code"
+        )
+        let unrelatedResults = await store.retrieveRelated(for: unrelatedQuery, userRequest: "解释", now: now)
+        #expect(unrelatedResults.isEmpty)
+
+        // Case D: Reload from disk verifies JSON persistence
+        let reloaded = SessionMemoryStore(storageURL: tmpURL)
+        #expect(await reloaded.count() == 2)
+    }
 }

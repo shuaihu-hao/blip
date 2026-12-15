@@ -14,11 +14,12 @@
 
 * **⚡ 划词即问，零切换成本**：在任意应用中选中文字，按下快捷键，悬浮窗直接在光标旁弹出，看完按 `ESC` 瞬间收起。
 * **🎯 覆盖高频快捷场景**：
-  * **语义解释**：看不懂的专业术语、复杂长难句、陌生代码片段，一键讲透。
+  * **语义解释**：看不懂的专业术语、复杂长难句、陌生代码片段，默认**极简凝练模式**直奔核心。
   * **翻译与润色**：中英互译更贴合语境，改写润色后可直接**一键替换原文本**。
-  * **要点总结**：长段信息快速提炼核心结论，省去反复扫读。
+  * **要点总结**：长段信息快速提炼 3~5 条核心短句，省去反复扫读。
+  * **多会话智能关联**：本地混合召回近期相关划词摘要（情景近邻 + 词法 + 本地语义），连续查同一主题概念时上下文无缝衔接，浮窗顶部可随时一键开关。
   * **随时追问**：点击图钉固定浮窗，从单次查询无缝切换为多轮深度对话。
-* **🔒 隐私可控，模型自由**：支持 OpenAI、DeepSeek 及本地 Ollama，API Key 安全存入 macOS Keychain；自动屏蔽密码管理器，敏感信息本地脱敏。
+* **🔒 隐私可控，模型自由**：支持 OpenAI、DeepSeek 及本地 Ollama，凭证保存在仅当前用户可读写的本地受保护文件；支持自定义系统提示词与输出风格，自动屏蔽密码管理器并本地脱敏。
 * **🪶 原生轻量**：纯 Swift 原生菜单栏常驻应用，低内存占用，支持在设置页**自定义录制任意全局快捷键**。
 
 ---
@@ -31,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/shuaihu-hao/macos-agent/main/MacOSA
 ```
 
 ### 方式二：下载 DMG 安装包
-前往 [Releases](https://github.com/shuaihu-hao/macos-agent/releases/latest) 下载 `MacOSAgent-1.0.0.dmg`，双击后将 `MacOSAgent.app` 拖入 `Applications` 即可。
+前往 [Releases](https://github.com/shuaihu-hao/macos-agent/releases/latest) 下载最新版 `MacOSAgent-1.1.0.dmg`，双击后将 `MacOSAgent.app` 拖入 `Applications` 即可。
 
 ---
 

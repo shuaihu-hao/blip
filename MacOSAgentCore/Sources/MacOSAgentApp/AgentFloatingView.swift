@@ -24,38 +24,43 @@ final class AgentPanelViewModel {
     var statusBanner: String?
     var sessionMessages: [ChatMessage] = []
     var activeSkills: [AgentSkill] = AgentPanelViewModel.defaultSkills
+    var relatedSessions: [SessionDigest] = []
+    var useRelatedSessions: Bool = true
 
     private var currentTask: Task<Void, Never>?
     private let approvalGate = ToolApprovalGate()
     private let writeBack = WriteBackCoordinator()
     private let registry: ToolRegistry
+    private let memoryStore: SessionMemoryStore
     private let providerFactory: @Sendable () -> (any LLMProvider)?
     var onClosePanel: (() -> Void)?
 
     static let defaultSkills: [AgentSkill] = [
         AgentSkill(
             name: "解释",
-            systemPrompt: "用简洁清晰的中文解释用户选中的内容，如果是代码请说明核心逻辑与潜在风险。",
-            userPromptTemplate: "请解释以下内容",
+            systemPrompt: "你是极简高效的语义与技术解释专家。直奔本质，1 句话说清核心含义，最多补充 2 条关键点，不写废话和开场白。",
+            userPromptTemplate: "精炼解释以下内容",
             enabledToolNames: ["read_file_lines", "fetch_webpage"]
         ),
         AgentSkill(
             name: "翻译润色",
-            systemPrompt: "你是专业双语编辑。如果选中英文则翻译为地道中文；如果选中中文则润色或翻译为自然英文，直接给出结果。",
+            systemPrompt: "你是专业双语编辑。英文译为地道自然中文，中文译为精炼英文或润色，直接输出最终译文，不要额外解释。",
             userPromptTemplate: "请翻译并润色"
         ),
         AgentSkill(
             name: "总结要点",
-            systemPrompt: "提炼核心要点，使用简明的 Markdown 列表输出。",
-            userPromptTemplate: "请总结核心要点"
+            systemPrompt: "提炼最核心信息，输出 3~5 条极简 Markdown 短句列表（每条 ≤20 字，加粗关键词开头），不写过渡句。",
+            userPromptTemplate: "请凝练总结要点"
         )
     ]
 
     init(
         registry: ToolRegistry,
+        memoryStore: SessionMemoryStore = SessionMemoryStore(storageURL: SessionMemoryStore.defaultStorageURL()),
         providerFactory: @escaping @Sendable () -> (any LLMProvider)?
     ) {
         self.registry = registry
+        self.memoryStore = memoryStore
         self.providerFactory = providerFactory
     }
 
@@ -65,6 +70,8 @@ final class AgentPanelViewModel {
         self.outputText = ""
         self.userInput = ""
         self.sessionMessages = []
+        self.relatedSessions = []
+        self.useRelatedSessions = AppSettingsStore.shared.enableSessionMemory
         self.state = .ready
 
         if newContext.selectedText.isEmpty {
@@ -75,6 +82,16 @@ final class AgentPanelViewModel {
             }
         } else {
             self.statusBanner = nil
+        }
+
+        if AppSettingsStore.shared.enableSessionMemory {
+            Task { [weak self] in
+                guard let self else { return }
+                let related = await self.memoryStore.retrieveRelated(for: newContext, limit: 3)
+                if self.context?.id == newContext.id {
+                    self.relatedSessions = related
+                }
+            }
         }
     }
 
@@ -158,21 +175,42 @@ final class AgentPanelViewModel {
             sessionMessages = []
         }
 
+        let settings = AppSettingsStore.shared
+        let style = settings.responseStyle
+        let customPrompt = settings.customSystemPrompt
+        let shouldAttachRelated = useRelatedSessions && !isFollowUp
+
         let loop = AgentLoop(
             provider: provider,
             registry: registry,
             approvalGate: approvalGate
         )
 
-        let stream: AsyncThrowingStream<AgentUIEvent, Error> = if isFollowUp {
-            loop.run(messages: sessionMessages)
-        } else {
-            loop.runSelectionTurn(context: context, userRequest: request, skill: skill)
-        }
-
         currentTask = Task { [weak self] in
             guard let self else { return }
             do {
+                let related: [SessionDigest]
+                if shouldAttachRelated {
+                    let fetched = await self.memoryStore.retrieveRelated(for: context, userRequest: request, limit: 3)
+                    self.relatedSessions = fetched
+                    related = fetched
+                } else {
+                    related = []
+                }
+
+                let stream: AsyncThrowingStream<AgentUIEvent, Error> = if isFollowUp {
+                    loop.run(messages: self.sessionMessages)
+                } else {
+                    loop.runSelectionTurn(
+                        context: context,
+                        userRequest: request,
+                        skill: skill,
+                        relatedSessions: related,
+                        responseStyle: style,
+                        customSystemPrompt: customPrompt
+                    )
+                }
+
                 for try await event in stream {
                     switch event {
                     case .textDelta(let chunk):
@@ -183,10 +221,17 @@ final class AgentPanelViewModel {
                         self.statusBanner = "正在调用工具：\(call.name)..."
                     case .toolCompleted(_, let name, _, let isError):
                         self.statusBanner = isError ? "工具 \(name) 执行失败" : "工具 \(name) 完成"
-                    case .completed(_, let messages):
+                    case .completed(let finalText, let messages):
                         self.sessionMessages = messages
                         self.statusBanner = nil
                         self.state = .completed
+                        if AppSettingsStore.shared.enableSessionMemory {
+                            await self.memoryStore.record(
+                                context: context,
+                                userRequest: request,
+                                answer: finalText
+                            )
+                        }
                     default:
                         break
                     }
@@ -252,6 +297,24 @@ struct AgentFloatingView: View {
                     .font(.caption.weight(.semibold))
             }
             Spacer()
+            if !viewModel.relatedSessions.isEmpty {
+                Button {
+                    viewModel.useRelatedSessions.toggle()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "link")
+                        Text("\(viewModel.relatedSessions.count)")
+                    }
+                    .font(.caption2.weight(.medium))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(viewModel.useRelatedSessions ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12))
+                    .foregroundStyle(viewModel.useRelatedSessions ? Color.accentColor : Color.secondary)
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(viewModel.useRelatedSessions ? "已关联 \(viewModel.relatedSessions.count) 条相关历史会话（点击关闭）" : "已暂停关联历史会话（点击开启）")
+            }
             Button {
                 viewModel.isPinned.toggle()
             } label: {

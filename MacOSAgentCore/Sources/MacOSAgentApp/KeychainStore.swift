@@ -85,6 +85,15 @@ final class AppSettingsStore {
             onHotkeyChanged?(hotkeyCombo)
         }
     }
+    var responseStyle: ResponseStyle {
+        didSet { UserDefaults.standard.set(responseStyle.rawValue, forKey: "agent.responseStyle") }
+    }
+    var customSystemPrompt: String {
+        didSet { UserDefaults.standard.set(customSystemPrompt, forKey: "agent.customSystemPrompt") }
+    }
+    var enableSessionMemory: Bool {
+        didSet { UserDefaults.standard.set(enableSessionMemory, forKey: "agent.enableSessionMemory") }
+    }
     var onHotkeyChanged: ((HotkeyCombo) -> Void)?
     var onRecordingStateChanged: ((Bool) -> Void)?
 
@@ -96,6 +105,14 @@ final class AppSettingsStore {
             self.hotkeyCombo = decoded
         } else {
             self.hotkeyCombo = .defaultCombo
+        }
+        let savedStyle = UserDefaults.standard.string(forKey: "agent.responseStyle")
+        self.responseStyle = savedStyle.flatMap(ResponseStyle.init(rawValue:)) ?? .concise
+        self.customSystemPrompt = UserDefaults.standard.string(forKey: "agent.customSystemPrompt") ?? ""
+        if UserDefaults.standard.object(forKey: "agent.enableSessionMemory") == nil {
+            self.enableSessionMemory = true
+        } else {
+            self.enableSessionMemory = UserDefaults.standard.bool(forKey: "agent.enableSessionMemory")
         }
         let loadedKey = CredentialStore.loadAPIKey()
             ?? ProcessInfo.processInfo.environment["OPENAI_API_KEY"]
