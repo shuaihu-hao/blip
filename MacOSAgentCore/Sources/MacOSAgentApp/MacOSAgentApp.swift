@@ -126,7 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let vm = AgentPanelViewModel(registry: registry, memoryStore: memoryStore) {
             settings.buildProvider()
         }
-        let panel = AgentFloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 460, height: 340))
+        let panel = AgentFloatingPanel(contentRect: NSRect(x: 0, y: 0, width: 490, height: 390))
         panel.contentView = NSHostingView(rootView: AgentFloatingView(viewModel: vm))
         panel.onEscape = { [weak self] in
             self?.hideFloatingPanel()

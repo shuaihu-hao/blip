@@ -24,10 +24,14 @@ final class AgentPanelViewModel {
     var statusBanner: String?
     var sessionMessages: [ChatMessage] = []
     var activeSkills: [AgentSkill] = AgentPanelViewModel.defaultSkills
+    var activeSkillID: UUID?
     var relatedSessions: [SessionDigest] = []
     var useRelatedSessions: Bool = true
+    var showLinkedDrawer: Bool = false
+    var justCopied: Bool = false
 
     private var currentTask: Task<Void, Never>?
+    private var copyFeedbackTask: Task<Void, Never>?
     private let approvalGate = ToolApprovalGate()
     private let writeBack = WriteBackCoordinator()
     private let registry: ToolRegistry
@@ -64,25 +68,27 @@ final class AgentPanelViewModel {
         self.providerFactory = providerFactory
     }
 
+    var currentModelLabel: String {
+        AppSettingsStore.shared.modelName
+    }
+
+    var isAccessibilityGranted: Bool {
+        PermissionManager.shared.isAccessibilityGranted
+    }
+
     func present(with newContext: SelectionContext) {
         cancelCurrentStream()
         self.context = newContext
         self.outputText = ""
         self.userInput = ""
+        self.statusBanner = nil
         self.sessionMessages = []
+        self.activeSkillID = nil
         self.relatedSessions = []
+        self.showLinkedDrawer = false
+        self.justCopied = false
         self.useRelatedSessions = AppSettingsStore.shared.enableSessionMemory
         self.state = .ready
-
-        if newContext.selectedText.isEmpty {
-            if !PermissionManager.shared.isAccessibilityGranted {
-                self.statusBanner = "未授予辅助功能权限，无法自动抓取选中文本（可在菜单栏开启权限，或直接下方提问）"
-            } else {
-                self.statusBanner = "未检测到选中文本，可直接在下方输入提问"
-            }
-        } else {
-            self.statusBanner = nil
-        }
 
         if AppSettingsStore.shared.enableSessionMemory {
             Task { [weak self] in
@@ -97,6 +103,7 @@ final class AgentPanelViewModel {
 
     func runSkill(_ skill: AgentSkill) {
         guard let context else { return }
+        activeSkillID = skill.id
         startTurn(context: context, request: skill.userPromptTemplate, skill: skill, isFollowUp: false)
     }
 
@@ -107,6 +114,8 @@ final class AgentPanelViewModel {
         let isFollowUp = !sessionMessages.isEmpty
         if isFollowUp {
             isPinned = true
+        } else {
+            activeSkillID = nil
         }
         startTurn(context: context, request: trimmed, skill: nil, isFollowUp: isFollowUp)
     }
@@ -126,21 +135,12 @@ final class AgentPanelViewModel {
     func copyOutput() {
         guard !outputText.isEmpty else { return }
         writeBack.copyToPasteboard(outputText)
-        statusBanner = "已复制到剪贴板"
-    }
-
-    func replaceSelectionWithOutput() {
-        guard let context, !outputText.isEmpty else { return }
-        let text = outputText
-        Task {
-            onClosePanel?()
-            let outcome = await writeBack.replaceSelection(with: text, targetContext: context)
-            switch outcome {
-            case .replacedViaAX, .pastedIntoHostApp:
-                statusBanner = nil
-            case .copiedFallback(let reason):
-                statusBanner = reason
-            }
+        copyFeedbackTask?.cancel()
+        justCopied = true
+        copyFeedbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled else { return }
+            self?.justCopied = false
         }
     }
 
@@ -164,6 +164,7 @@ final class AgentPanelViewModel {
         cancelCurrentStream()
         state = .streaming
         statusBanner = nil
+        showLinkedDrawer = false
 
         if isFollowUp {
             if !outputText.isEmpty {
@@ -220,7 +221,7 @@ final class AgentPanelViewModel {
                     case .toolStarted(let call):
                         self.statusBanner = "正在调用工具：\(call.name)..."
                     case .toolCompleted(_, let name, _, let isError):
-                        self.statusBanner = isError ? "工具 \(name) 执行失败" : "工具 \(name) 完成"
+                        self.statusBanner = isError ? "工具 \(name) 执行失败" : nil
                     case .completed(let finalText, let messages):
                         self.sessionMessages = messages
                         self.statusBanner = nil
@@ -243,7 +244,7 @@ final class AgentPanelViewModel {
     }
 }
 
-// MARK: - SwiftUI Floating Panel Content
+// MARK: - Redesigned Blip Floating Panel Content
 
 struct AgentFloatingView: View {
     @Bindable var viewModel: AgentPanelViewModel
@@ -251,148 +252,275 @@ struct AgentFloatingView: View {
     var body: some View {
         VStack(spacing: 0) {
             headerBar
+
+            if viewModel.showLinkedDrawer && !viewModel.relatedSessions.isEmpty {
+                linkedSessionsDrawer
+            }
+
+            selectionOrPermissionStrip
+
+            skillBar
+
             Divider()
-            quickSkillBar
-            Divider()
+                .opacity(0.6)
+
             contentArea
+
             if case .awaitingApproval(let call) = viewModel.state {
                 approvalBanner(for: call)
             }
-            Divider()
-            footerInputBar
+
+            footerComposerBar
         }
-        .frame(minWidth: 420, idealWidth: 480, minHeight: 260, idealHeight: 380)
-        .background(
-            ZStack {
-                Color(nsColor: .windowBackgroundColor).opacity(0.97)
-            }
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .frame(minWidth: 440, idealWidth: 490, minHeight: 340, idealHeight: 390)
+        .background(Color(nsColor: .windowBackgroundColor).opacity(0.98))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.18), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
         )
     }
+
+    // MARK: - 1. Clean Header
 
     private var headerBar: some View {
         HStack(spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.primary.opacity(0.1))
-                    .frame(width: 18, height: 18)
-                Image(systemName: "text.line.first.and.arrowtriangle.forward")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.orange)
-            }
-            if let ctx = viewModel.context {
-                Text(ctx.sourceAppName)
-                    .font(.caption.weight(.semibold))
-                Text(ctx.selectedText.replacingOccurrences(of: "\n", with: " "))
-                    .font(.caption)
+            BlipMiniEmblem()
+
+            Text(viewModel.context?.sourceAppName ?? "Blip")
+                .font(.system(size: 13, weight: .semibold))
+                .lineLimit(1)
+
+            if !viewModel.currentModelLabel.isEmpty {
+                Text("· \(viewModel.currentModelLabel)")
+                    .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                    .truncationMode(.tail)
-            } else {
-                Text("Blip")
-                    .font(.caption.weight(.semibold))
             }
+
             Spacer()
+
             if !viewModel.relatedSessions.isEmpty {
                 Button {
-                    viewModel.useRelatedSessions.toggle()
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        viewModel.showLinkedDrawer.toggle()
+                    }
                 } label: {
                     HStack(spacing: 3) {
                         Image(systemName: "link")
-                        Text("\(viewModel.relatedSessions.count)")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(viewModel.useRelatedSessions ? "\(viewModel.relatedSessions.count)" : "关")
+                            .font(.system(size: 11, weight: .medium))
                     }
-                    .font(.caption2.weight(.medium))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(viewModel.useRelatedSessions ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        viewModel.useRelatedSessions
+                            ? Color.accentColor.opacity(0.12)
+                            : Color.secondary.opacity(0.10)
+                    )
                     .foregroundStyle(viewModel.useRelatedSessions ? Color.accentColor : Color.secondary)
-                    .clipShape(Capsule())
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(viewModel.useRelatedSessions ? "已关联 \(viewModel.relatedSessions.count) 条相关历史会话（点击关闭）" : "已暂停关联历史会话（点击开启）")
+                .help("查看或切换关联的历史划词")
             }
-            Button {
-                viewModel.isPinned.toggle()
-            } label: {
-                Image(systemName: viewModel.isPinned ? "pin.fill" : "pin")
-                    .foregroundStyle(viewModel.isPinned ? Color.accentColor : Color.secondary)
-            }
-            .buttonStyle(.plain)
-            .help(viewModel.isPinned ? "取消固定" : "固定浮窗")
 
-            Button {
+            HeaderIconButton(
+                systemName: viewModel.isPinned ? "pin.fill" : "pin",
+                isActive: viewModel.isPinned,
+                helpText: viewModel.isPinned ? "取消固定" : "固定浮窗"
+            ) {
+                viewModel.isPinned.toggle()
+            }
+
+            HeaderIconButton(systemName: "xmark", isActive: false, helpText: "关闭 (ESC)") {
                 viewModel.cancelCurrentStream()
                 viewModel.onClosePanel?()
-            } label: {
-                Image(systemName: "xmark")
-                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
     }
 
-    private var quickSkillBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(viewModel.activeSkills) { skill in
-                    Button(skill.name) {
-                        viewModel.runSkill(skill)
-                    }
-                    .buttonStyle(.bordered)
+    // MARK: - Expandable Linked Sessions Strip
+
+    private var linkedSessionsDrawer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("已自动关联的历史划词")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Toggle("启用", isOn: $viewModel.useRelatedSessions)
+                    .toggleStyle(.checkbox)
                     .controlSize(.small)
-                    .disabled(viewModel.state == .streaming)
+                    .font(.system(size: 11.5))
+            }
+            ForEach(viewModel.relatedSessions) { digest in
+                Divider().opacity(0.5)
+                HStack(spacing: 6) {
+                    Text(digest.selectedSnippet)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .lineLimit(1)
+                    Text("— \(digest.answerSummary)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer()
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+        }
+        .padding(10)
+        .background(Color.secondary.opacity(0.07))
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
+    }
+
+    // MARK: - 2. Selection Quote OR Actionable Permission Bar
+
+    @ViewBuilder
+    private var selectionOrPermissionStrip: some View {
+        let selected = viewModel.context?.selectedText.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !selected.isEmpty {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(Color.accentColor)
+                    .frame(width: 2.5)
+                Text(selected.replacingOccurrences(of: "\n", with: " "))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.secondary.opacity(0.07))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+            )
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
+        } else if !viewModel.isAccessibilityGranted {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(Color.orange)
+                    .frame(width: 6, height: 6)
+                Text("未开启辅助功能权限，无法自动抓取选区")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.primary.opacity(0.85))
+                    .lineLimit(1)
+                Spacer()
+                Button("前往开启") {
+                    PermissionManager.shared.openAccessibilitySettings()
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color(nsColor: .controlBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                )
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(Color.orange.opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Color.orange.opacity(0.25), lineWidth: 1)
+            )
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
         }
     }
+
+    // MARK: - 3. Skill Pill Bar (with ⌘1 / ⌘2 / ⌘3)
+
+    private var skillBar: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(viewModel.activeSkills.enumerated()), id: \.element.id) { index, skill in
+                let isSelected = viewModel.activeSkillID == skill.id
+                let shortcutDigit = index < 9 ? "\(index + 1)" : nil
+                FloatingSkillPill(
+                    title: skill.name,
+                    shortcutHint: shortcutDigit.map { "⌘\($0)" },
+                    isSelected: isSelected,
+                    isDisabled: viewModel.state == .streaming
+                ) {
+                    viewModel.runSkill(skill)
+                }
+                .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 10)
+    }
+
+    // MARK: - 4. Clean Fixed-Height Answer Canvas
 
     private var contentArea: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 if let banner = viewModel.statusBanner {
                     Text(banner)
-                        .font(.caption)
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
 
                 if case .failed(let message) = viewModel.state {
                     Text(message)
-                        .font(.callout)
+                        .font(.system(size: 12.5))
                         .foregroundStyle(.red)
-                } else if viewModel.outputText.isEmpty {
-                    Text(viewModel.state == .streaming ? "思考中..." : "点击上方快捷指令，或在下方输入问题并回车")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
+                } else if !viewModel.outputText.isEmpty {
                     Text(LocalizedStringKey(viewModel.outputText))
-                        .font(.body)
+                        .font(.system(size: 13.5))
+                        .lineSpacing(3)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                } else if viewModel.state == .streaming {
+                    HStack(spacing: 6) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("思考中…")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
-            .padding(12)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    // MARK: - Tool Approval Banner
+
     private func approvalBanner(for call: ToolCallRequest) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("请求执行敏感工具：\(call.name)")
-                .font(.caption.weight(.semibold))
+                .font(.system(size: 12, weight: .semibold))
             Text(call.argumentsJSON)
-                .font(.caption.monospaced())
+                .font(.system(size: 11.5, design: .monospaced))
                 .lineLimit(3)
                 .foregroundStyle(.secondary)
-            HStack {
+            HStack(spacing: 8) {
                 Button("允许") {
                     viewModel.resolveApproval(callID: call.id, approved: true)
                 }
@@ -408,32 +536,200 @@ struct AgentFloatingView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.orange.opacity(0.12))
+        .background(Color.orange.opacity(0.10))
     }
 
-    private var footerInputBar: some View {
+    // MARK: - 5. Capsule Composer Footer
+
+    private var footerComposerBar: some View {
         HStack(spacing: 8) {
-            TextField("继续追问或输入指令...", text: $viewModel.userInput)
+            TextField("输入问题或继续追问…", text: $viewModel.userInput)
                 .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
                 .onSubmit {
                     viewModel.submitUserInput()
                 }
 
             if viewModel.state == .streaming {
-                Button("停止") {
+                FloatingFooterButton(title: "停止") {
                     viewModel.cancelCurrentStream()
                     viewModel.state = .completed
                 }
-                .controlSize(.small)
             } else if !viewModel.outputText.isEmpty {
-                Button("复制") {
+                FloatingFooterButton(
+                    title: viewModel.justCopied ? "已复制 ✓" : "复制",
+                    isHighlighted: viewModel.justCopied
+                ) {
                     viewModel.copyOutput()
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+            } else {
+                Button {
+                    viewModel.submitUserInput()
+                } label: {
+                    Text("↩")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.userInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .background(Color(nsColor: .textBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+        )
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 10)
+        .background(Color.secondary.opacity(0.05))
+        .overlay(alignment: .top) {
+            Divider().opacity(0.6)
+        }
+    }
+}
+
+// MARK: - Floating Panel Subcomponents
+
+private struct BlipMiniEmblem: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .frame(width: 20, height: 20)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
+                )
+            Canvas { context, size in
+                let muted = Color.primary.opacity(0.35)
+                let accent = Color.accentColor
+                let ink = Color.primary.opacity(0.85)
+
+                var top = Path()
+                top.move(to: CGPoint(x: 4, y: 6.2))
+                top.addLine(to: CGPoint(x: 9.5, y: 6.2))
+                context.stroke(top, with: .color(muted), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+
+                var mid = Path()
+                mid.move(to: CGPoint(x: 4, y: 10))
+                mid.addLine(to: CGPoint(x: 11.2, y: 10))
+                context.stroke(mid, with: .color(accent), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+
+                var bot = Path()
+                bot.move(to: CGPoint(x: 4, y: 13.8))
+                bot.addLine(to: CGPoint(x: 8.2, y: 13.8))
+                context.stroke(bot, with: .color(muted), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+
+                var slash = Path()
+                slash.move(to: CGPoint(x: 15.6, y: 4.6))
+                slash.addLine(to: CGPoint(x: 13.0, y: 15.4))
+                context.stroke(slash, with: .color(ink), style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
+            }
+            .frame(width: 20, height: 20)
+        }
+    }
+}
+
+private struct HeaderIconButton: View {
+    let systemName: String
+    let isActive: Bool
+    let helpText: String
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(isActive ? Color.accentColor : (isHovering ? Color.primary : Color.secondary))
+                .frame(width: 24, height: 24)
+                .background(
+                    isActive
+                        ? Color.accentColor.opacity(0.12)
+                        : (isHovering ? Color.primary.opacity(0.06) : Color.clear)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(helpText)
+        .onHover { isHovering = $0 }
+    }
+}
+
+private struct FloatingSkillPill: View {
+    let title: String
+    let shortcutHint: String?
+    let isSelected: Bool
+    let isDisabled: Bool
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                if let shortcutHint {
+                    Text(shortcutHint)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .opacity(0.5)
+                }
+            }
+            .foregroundStyle(isSelected ? Color.accentColor : (isHovering ? Color.primary : Color.primary.opacity(0.8)))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                isSelected
+                    ? Color.accentColor.opacity(0.12)
+                    : (isHovering ? Color.primary.opacity(0.07) : Color.secondary.opacity(0.08))
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.10),
+                        lineWidth: 1
+                    )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .onHover { isHovering = $0 }
+    }
+}
+
+private struct FloatingFooterButton: View {
+    let title: String
+    var isHighlighted: Bool = false
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isHighlighted ? Color.green : Color.primary.opacity(0.85))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background(
+                    isHovering ? Color.primary.opacity(0.07) : Color(nsColor: .controlBackgroundColor)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.13), lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovering = $0 }
     }
 }
