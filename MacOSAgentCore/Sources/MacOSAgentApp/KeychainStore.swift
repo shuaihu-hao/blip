@@ -2,8 +2,55 @@ import Foundation
 import MacOSAgentCore
 import os
 
-/// Stores API credentials in a user-only (0600) Application Support file so ad-hoc signed builds
-/// never trigger repeated macOS Login Keychain password prompts across upgrades.
+// MARK: - Per-Provider Profiles
+
+enum ModelProviderID: String, Codable, CaseIterable, Identifiable, Sendable {
+    case openai
+    case deepseek
+    case ollama
+    case custom
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .openai: return "OpenAI"
+        case .deepseek: return "DeepSeek"
+        case .ollama: return "本地 Ollama"
+        case .custom: return "自定义"
+        }
+    }
+
+    var defaultBaseURL: String {
+        switch self {
+        case .openai: return "https://api.openai.com/v1"
+        case .deepseek: return "https://api.deepseek.com/v1"
+        case .ollama: return "http://127.0.0.1:11434/v1"
+        case .custom: return "https://api.openai.com/v1"
+        }
+    }
+
+    var defaultModel: String {
+        switch self {
+        case .openai: return "gpt-4o-mini"
+        case .deepseek: return "deepseek-chat"
+        case .ollama: return "qwen2.5:7b"
+        case .custom: return "gpt-4o-mini"
+        }
+    }
+
+    var requiresAPIKey: Bool {
+        self != .ollama
+    }
+}
+
+struct ProviderProfile: Codable, Equatable, Sendable {
+    var baseURL: String
+    var modelName: String
+}
+
+// MARK: - User-Only (0600) Credential Store (Per Provider)
+
 enum CredentialStore {
     private static var fileURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -19,27 +66,36 @@ enum CredentialStore {
             .appendingPathComponent("credentials.json")
     }
 
-    static func save(apiKey: String) {
+    static func loadAllKeys() -> [String: String] {
+        for url in [fileURL, legacyFileURL] {
+            if let data = try? Data(contentsOf: url),
+               let dict = try? JSONDecoder().decode([String: String].self, from: data) {
+                return dict
+            }
+        }
+        return [:]
+    }
+
+    static func save(apiKey: String, for provider: ModelProviderID) {
+        var all = loadAllKeys()
+        if apiKey.isEmpty {
+            all.removeValue(forKey: provider.rawValue)
+        } else {
+            all[provider.rawValue] = apiKey
+        }
+        persist(all)
+    }
+
+    private static func persist(_ dict: [String: String]) {
         let dir = fileURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let payload = ["llm_api_key": apiKey]
-        guard let data = try? JSONEncoder().encode(payload) else { return }
+        guard let data = try? JSONEncoder().encode(dict) else { return }
         try? data.write(to: fileURL, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
     }
-
-    static func loadAPIKey() -> String? {
-        for url in [fileURL, legacyFileURL] {
-            if let data = try? Data(contentsOf: url),
-               let dict = try? JSONDecoder().decode([String: String].self, from: data),
-               let key = dict["llm_api_key"],
-               !key.isEmpty {
-                return key
-            }
-        }
-        return nil
-    }
 }
+
+// MARK: - App Settings Store
 
 @MainActor
 @Observable
@@ -47,45 +103,85 @@ final class AppSettingsStore {
     static let shared = AppSettingsStore()
 
     private struct Snapshot: Sendable {
+        var provider: ModelProviderID
         var baseURL: String
         var model: String
         var apiKey: String
     }
 
     private nonisolated let snapshotLock = OSAllocatedUnfairLock(initialState: Snapshot(
-        baseURL: "https://api.openai.com/v1",
-        model: "gpt-4o-mini",
+        provider: .openai,
+        baseURL: ModelProviderID.openai.defaultBaseURL,
+        model: ModelProviderID.openai.defaultModel,
         apiKey: ""
     ))
 
-    var baseURLString: String {
+    private var profiles: [ModelProviderID: ProviderProfile] = [:]
+    private var savedAPIKeys: [ModelProviderID: String] = [:]
+    private var draftAPIKeys: [ModelProviderID: String] = [:]
+    private var saveFeedbackTask: Task<Void, Never>?
+
+    var activeProvider: ModelProviderID {
         didSet {
-            UserDefaults.standard.set(baseURLString, forKey: "agent.baseURL")
+            UserDefaults.standard.set(activeProvider.rawValue, forKey: "agent.activeProvider")
+            saveFeedbackTask?.cancel()
+            saveFeedback = nil
+            loadActiveProviderFields()
             syncSnapshot()
         }
     }
-    var modelName: String {
+
+    var baseURLString: String = "" {
         didSet {
-            UserDefaults.standard.set(modelName, forKey: "agent.modelName")
+            guard !isLoadingFields else { return }
+            profiles[activeProvider, default: ProviderProfile(
+                baseURL: activeProvider.defaultBaseURL,
+                modelName: activeProvider.defaultModel
+            )].baseURL = baseURLString
+            persistProfiles()
             syncSnapshot()
         }
     }
+
+    var modelName: String = "" {
+        didSet {
+            guard !isLoadingFields else { return }
+            profiles[activeProvider, default: ProviderProfile(
+                baseURL: activeProvider.defaultBaseURL,
+                modelName: activeProvider.defaultModel
+            )].modelName = modelName
+            persistProfiles()
+            syncSnapshot()
+        }
+    }
+
     var apiKey: String = "" {
         didSet {
-            if apiKey != savedAPIKey {
+            guard !isLoadingFields else { return }
+            draftAPIKeys[activeProvider] = apiKey
+            if apiKey.trimmingCharacters(in: .whitespacesAndNewlines) != (savedAPIKeys[activeProvider] ?? "") {
                 saveFeedbackTask?.cancel()
                 saveFeedback = nil
             }
             syncSnapshot()
         }
     }
-    private var savedAPIKey: String = ""
-    private var saveFeedbackTask: Task<Void, Never>?
+
+    private var isLoadingFields = false
     var saveFeedback: String?
 
     var hasUnsavedAPIKey: Bool {
-        apiKey.trimmingCharacters(in: .whitespacesAndNewlines) != savedAPIKey
+        guard activeProvider.requiresAPIKey else { return false }
+        let current = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let saved = savedAPIKeys[activeProvider] ?? ""
+        return current != saved
     }
+
+    func hasSavedKey(for provider: ModelProviderID) -> Bool {
+        if !provider.requiresAPIKey { return true }
+        return !(savedAPIKeys[provider] ?? "").isEmpty
+    }
+
     var hotkeyCombo: HotkeyCombo {
         didSet {
             if let data = try? JSONEncoder().encode(hotkeyCombo) {
@@ -107,8 +203,68 @@ final class AppSettingsStore {
     var onRecordingStateChanged: ((Bool) -> Void)?
 
     private init() {
-        self.baseURLString = UserDefaults.standard.string(forKey: "agent.baseURL") ?? "https://api.openai.com/v1"
-        self.modelName = UserDefaults.standard.string(forKey: "agent.modelName") ?? "gpt-4o-mini"
+        // 1. Load saved provider profiles into local dict first (required by @Observable init)
+        var loadedProfiles: [ModelProviderID: ProviderProfile] = [:]
+        if let data = UserDefaults.standard.data(forKey: "agent.providerProfiles"),
+           let decoded = try? JSONDecoder().decode([String: ProviderProfile].self, from: data) {
+            for (k, v) in decoded {
+                if let id = ModelProviderID(rawValue: k) {
+                    loadedProfiles[id] = v
+                }
+            }
+        }
+        for id in ModelProviderID.allCases where loadedProfiles[id] == nil {
+            loadedProfiles[id] = ProviderProfile(baseURL: id.defaultBaseURL, modelName: id.defaultModel)
+        }
+
+        // 2. Determine initial active provider
+        let savedProviderRaw = UserDefaults.standard.string(forKey: "agent.activeProvider")
+        let legacyBaseURL = UserDefaults.standard.string(forKey: "agent.baseURL")
+        let legacyModel = UserDefaults.standard.string(forKey: "agent.modelName")
+
+        let initialProvider: ModelProviderID
+        if let savedProviderRaw, let parsed = ModelProviderID(rawValue: savedProviderRaw) {
+            initialProvider = parsed
+        } else if let legacyBaseURL {
+            if legacyBaseURL.contains("deepseek") {
+                initialProvider = .deepseek
+            } else if legacyBaseURL.contains("11434") || legacyBaseURL.contains("localhost") || legacyBaseURL.contains("127.0.0.1") {
+                initialProvider = .ollama
+            } else if legacyBaseURL.contains("openai.com") {
+                initialProvider = .openai
+            } else {
+                initialProvider = .custom
+            }
+            loadedProfiles[initialProvider] = ProviderProfile(
+                baseURL: legacyBaseURL,
+                modelName: legacyModel ?? initialProvider.defaultModel
+            )
+        } else {
+            initialProvider = .openai
+        }
+
+        // 3. Load per-provider API keys into local dict
+        var loadedKeys: [ModelProviderID: String] = [:]
+        let rawKeys = CredentialStore.loadAllKeys()
+        for id in ModelProviderID.allCases {
+            if let key = rawKeys[id.rawValue], !key.isEmpty {
+                loadedKeys[id] = key
+            }
+        }
+        if loadedKeys[initialProvider] == nil,
+           let legacyKey = rawKeys["llm_api_key"],
+           !legacyKey.isEmpty,
+           initialProvider.requiresAPIKey {
+            loadedKeys[initialProvider] = legacyKey
+            CredentialStore.save(apiKey: legacyKey, for: initialProvider)
+        }
+
+        // 4. Initialize all stored properties
+        self.profiles = loadedProfiles
+        self.savedAPIKeys = loadedKeys
+        self.draftAPIKeys = loadedKeys
+        self.activeProvider = initialProvider
+
         if let data = UserDefaults.standard.data(forKey: "agent.hotkeyCombo"),
            let decoded = try? JSONDecoder().decode(HotkeyCombo.self, from: data) {
             self.hotkeyCombo = decoded
@@ -123,26 +279,53 @@ final class AppSettingsStore {
         } else {
             self.enableSessionMemory = UserDefaults.standard.bool(forKey: "agent.enableSessionMemory")
         }
-        let loadedKey = CredentialStore.loadAPIKey()
-            ?? ProcessInfo.processInfo.environment["OPENAI_API_KEY"]
-            ?? ""
-        self.savedAPIKey = loadedKey
-        self.apiKey = loadedKey
+
+        loadActiveProviderFields()
         syncSnapshot()
+    }
+
+    func selectProvider(_ provider: ModelProviderID) {
+        guard activeProvider != provider else { return }
+        activeProvider = provider
     }
 
     func saveAPIKey() {
         let trimmed = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        savedAPIKey = trimmed
+        savedAPIKeys[activeProvider] = trimmed
+        draftAPIKeys[activeProvider] = trimmed
+        isLoadingFields = true
         apiKey = trimmed
-        CredentialStore.save(apiKey: trimmed)
+        isLoadingFields = false
+        CredentialStore.save(apiKey: trimmed, for: activeProvider)
         syncSnapshot()
-        showTemporarySaveFeedback("已安全保存 ✓")
+        showTemporarySaveFeedback("已保存 \(activeProvider.displayName) 的 API Key ✓")
     }
 
     func clearTransientFeedback() {
         saveFeedbackTask?.cancel()
         saveFeedback = nil
+    }
+
+    private func loadActiveProviderFields() {
+        isLoadingFields = true
+        let profile = profiles[activeProvider] ?? ProviderProfile(
+            baseURL: activeProvider.defaultBaseURL,
+            modelName: activeProvider.defaultModel
+        )
+        baseURLString = profile.baseURL
+        modelName = profile.modelName
+        apiKey = draftAPIKeys[activeProvider] ?? savedAPIKeys[activeProvider] ?? ""
+        isLoadingFields = false
+    }
+
+    private func persistProfiles() {
+        var raw: [String: ProviderProfile] = [:]
+        for (id, profile) in profiles {
+            raw[id.rawValue] = profile
+        }
+        if let data = try? JSONEncoder().encode(raw) {
+            UserDefaults.standard.set(data, forKey: "agent.providerProfiles")
+        }
     }
 
     private func showTemporarySaveFeedback(_ message: String) {
@@ -156,14 +339,19 @@ final class AppSettingsStore {
     }
 
     private func syncSnapshot() {
-        let snap = Snapshot(baseURL: baseURLString, model: modelName, apiKey: apiKey)
+        let snap = Snapshot(
+            provider: activeProvider,
+            baseURL: baseURLString,
+            model: modelName,
+            apiKey: apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
         snapshotLock.withLock { $0 = snap }
     }
 
     nonisolated func buildProvider() -> (any LLMProvider)? {
         let snap = snapshotLock.withLock { $0 }
         guard let url = URL(string: snap.baseURL), !snap.model.isEmpty else { return nil }
-        let isLocal = url.host == "localhost" || url.host == "127.0.0.1"
+        let isLocal = !snap.provider.requiresAPIKey || url.host == "localhost" || url.host == "127.0.0.1"
         guard isLocal || !snap.apiKey.isEmpty else { return nil }
 
         return OpenAICompatibleProvider(configuration: .init(

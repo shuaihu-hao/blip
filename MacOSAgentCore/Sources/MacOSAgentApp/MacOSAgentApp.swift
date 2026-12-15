@@ -192,11 +192,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openSettings() {
         if settingsWindow == nil {
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 540, height: 640),
-                styleMask: [.titled, .closable],
+                contentRect: NSRect(x: 0, y: 0, width: 560, height: 690),
+                styleMask: [.titled, .closable, .resizable],
                 backing: .buffered,
                 defer: false
             )
+            window.minSize = NSSize(width: 520, height: 620)
             window.title = "Blip 设置"
             window.center()
             window.contentView = NSHostingView(rootView: SettingsView(
@@ -235,67 +236,77 @@ private struct SettingsView: View {
 
     var body: some View {
         Form {
-            Section("模型配置（OpenAI 兼容协议）") {
-                TextField("Base URL", text: $settings.baseURLString, prompt: Text("https://api.deepseek.com/v1"))
-                TextField("Model 名称", text: $settings.modelName, prompt: Text("deepseek-chat"))
-
-                HStack(spacing: 6) {
-                    if showPlainKey {
-                        TextField("API Key", text: $settings.apiKey, prompt: Text("sk-..."))
-                    } else {
-                        SecureField("API Key", text: $settings.apiKey, prompt: Text("sk-..."))
-                    }
-
-                    Button {
-                        showPlainKey.toggle()
-                    } label: {
-                        Image(systemName: showPlainKey ? "eye.slash" : "eye")
-                    }
-                    .buttonStyle(.borderless)
-                    .help(showPlainKey ? "隐藏" : "显示明文")
-
-                    Button("粘贴") {
-                        if let text = NSPasteboard.general.string(forType: .string) {
-                            settings.apiKey = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                            settings.saveAPIKey()
+            Section("模型服务商（各自独立保存配置与 API Key）") {
+                HStack(spacing: 8) {
+                    ForEach(ModelProviderID.allCases) { provider in
+                        ProviderPillButton(
+                            title: provider.displayName,
+                            isSelected: settings.activeProvider == provider,
+                            isConfigured: settings.hasSavedKey(for: provider)
+                        ) {
+                            settings.selectProvider(provider)
                         }
                     }
-                    .controlSize(.small)
                 }
+                .padding(.vertical, 2)
 
-                HStack {
-                    if let feedback = settings.saveFeedback {
-                        Text(feedback)
-                            .font(.caption)
-                            .foregroundStyle(.green)
-                    } else if settings.hasUnsavedAPIKey {
-                        Text("有未保存的修改")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    }
-                    Spacer()
-                    Button("保存 API Key") {
-                        settings.saveAPIKey()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                }
-            }
+                TextField("Base URL", text: $settings.baseURLString, prompt: Text(settings.activeProvider.defaultBaseURL))
+                TextField("Model 名称", text: $settings.modelName, prompt: Text(settings.activeProvider.defaultModel))
 
-            Section("快速预设") {
-                HStack {
-                    Button("OpenAI") {
-                        settings.baseURLString = "https://api.openai.com/v1"
-                        settings.modelName = "gpt-4o-mini"
+                if settings.activeProvider.requiresAPIKey {
+                    HStack(spacing: 8) {
+                        if showPlainKey {
+                            TextField("API Key", text: $settings.apiKey, prompt: Text("sk-..."))
+                        } else {
+                            SecureField("API Key", text: $settings.apiKey, prompt: Text("sk-..."))
+                        }
+
+                        Button {
+                            showPlainKey.toggle()
+                        } label: {
+                            Image(systemName: showPlainKey ? "eye.slash" : "eye")
+                                .frame(width: 24, height: 22)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .help(showPlainKey ? "隐藏" : "显示明文")
+
+                        Button("粘贴") {
+                            if let text = NSPasteboard.general.string(forType: .string) {
+                                settings.apiKey = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                                settings.saveAPIKey()
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
                     }
-                    Button("DeepSeek") {
-                        settings.baseURLString = "https://api.deepseek.com/v1"
-                        settings.modelName = "deepseek-chat"
+
+                    HStack {
+                        if let feedback = settings.saveFeedback {
+                            Label(feedback, systemImage: "checkmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.green)
+                        } else if settings.hasUnsavedAPIKey {
+                            Label("有未保存的修改", systemImage: "exclamationmark.circle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        } else if settings.hasSavedKey(for: settings.activeProvider) {
+                            Text("当前使用 \(settings.activeProvider.displayName) 独立凭证")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("保存 API Key") {
+                            settings.saveAPIKey()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(!settings.hasUnsavedAPIKey && settings.hasSavedKey(for: settings.activeProvider))
                     }
-                    Button("本地 Ollama") {
-                        settings.baseURLString = "http://127.0.0.1:11434/v1"
-                        settings.modelName = "qwen2.5:7b"
-                    }
+                } else {
+                    Label("本地 Ollama 无需 API Key，确保本机 Ollama 服务已启动即可", systemImage: "checkmark.shield")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -316,11 +327,45 @@ private struct SettingsView: View {
                 }
                 .pickerStyle(.segmented)
 
-                TextField(
-                    "自定义系统提示词（可选）",
-                    text: $settings.customSystemPrompt,
-                    prompt: Text("例如：始终用中文回答，保留英文专业术语")
-                )
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("自定义系统提示词（可选，支持多行）")
+                        Spacer()
+                        if !settings.customSystemPrompt.isEmpty {
+                            Text("\(settings.customSystemPrompt.count) 字")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Button("清空") {
+                                settings.customSystemPrompt = ""
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+
+                    ZStack(alignment: .topLeading) {
+                        if settings.customSystemPrompt.isEmpty {
+                            Text("例如：\n1. 始终用中文回答，保留英文专业术语\n2. 遇到代码优先给出时间复杂度和边界风险")
+                                .font(.callout)
+                                .foregroundStyle(.tertiary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 7)
+                                .allowsHitTesting(false)
+                        }
+                        TextEditor(text: $settings.customSystemPrompt)
+                            .font(.callout)
+                            .scrollContentBackground(.hidden)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 4)
+                    }
+                    .frame(minHeight: 76, maxHeight: 110)
+                    .background(Color(nsColor: .textBackgroundColor))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                    )
+                }
 
                 HStack {
                     Toggle("自动关联相似历史会话（已存 \(memoryCount) 条）", isOn: $settings.enableSessionMemory)
@@ -331,33 +376,87 @@ private struct SettingsView: View {
                             memoryCount = 0
                         }
                     }
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
                     .disabled(memoryCount == 0)
                 }
             }
 
             Section("系统权限") {
-                HStack {
-                    Text(isAccessibilityGranted ? "辅助功能：已授权" : "辅助功能：未授权")
+                HStack(spacing: 8) {
+                    Label(
+                        isAccessibilityGranted ? "辅助功能：已授权" : "辅助功能：未授权",
+                        systemImage: isAccessibilityGranted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+                    )
+                    .foregroundStyle(isAccessibilityGranted ? .green : .orange)
                     Spacer()
                     Button("刷新状态") {
                         isAccessibilityGranted = PermissionManager.shared.isAccessibilityGranted
                     }
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
                     Button("打开系统设置") {
                         PermissionManager.shared.openAccessibilitySettings()
                     }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
                 }
             }
         }
         .formStyle(.grouped)
-        .frame(width: 540, height: 640)
+        .frame(minWidth: 540, minHeight: 640)
         .onAppear {
             settings.clearTransientFeedback()
             isAccessibilityGranted = PermissionManager.shared.isAccessibilityGranted
             Task {
                 memoryCount = await memoryStore.count()
             }
+        }
+    }
+}
+
+private struct ProviderPillButton: View {
+    let title: String
+    let isSelected: Bool
+    let isConfigured: Bool
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(isConfigured ? Color.green : Color.secondary.opacity(0.35))
+                    .frame(width: 6, height: 6)
+                Text(title)
+                    .font(.callout.weight(isSelected ? .semibold : .regular))
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.caption2.weight(.bold))
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 8)
+            .background(
+                isSelected
+                    ? Color.accentColor.opacity(0.16)
+                    : (isHovering ? Color.primary.opacity(0.06) : Color.secondary.opacity(0.08))
+            )
+            .foregroundStyle(isSelected ? Color.accentColor : Color.primary)
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(
+                        isSelected ? Color.accentColor.opacity(0.6) : Color.primary.opacity(0.10),
+                        lineWidth: isSelected ? 1.2 : 1
+                    )
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovering = hovering
         }
     }
 }
