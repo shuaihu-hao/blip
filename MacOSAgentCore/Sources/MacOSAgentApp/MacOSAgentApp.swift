@@ -349,13 +349,13 @@ private struct SettingsView: View {
             // Unified Left-Aligned Inputs Card
             VStack(alignment: .leading, spacing: 12) {
                 if settings.activeProvider.requiresAPIKey {
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("API Key")
-                                .font(.caption.weight(.medium))
+                                .font(.system(size: 13, weight: .medium))
                             Spacer()
                             Text("仅存于本机 0600 私有文件")
-                                .font(.caption2)
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                         }
 
@@ -368,27 +368,26 @@ private struct SettingsView: View {
                                 }
                             }
                             .textFieldStyle(.plain)
-                            .font(.system(.callout, design: .monospaced))
+                            .font(.system(size: 12.5, design: .monospaced))
 
                             Button {
                                 showPlainKey.toggle()
                             } label: {
                                 Image(systemName: showPlainKey ? "eye.slash" : "eye")
+                                    .font(.system(size: 12))
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 22, height: 20)
+                                    .frame(width: 24, height: 22)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                             .help(showPlainKey ? "隐藏" : "显示明文")
 
-                            Button("粘贴") {
+                            SubtleActionButton(title: "粘贴", compact: true) {
                                 if let text = NSPasteboard.general.string(forType: .string) {
                                     settings.apiKey = text.trimmingCharacters(in: .whitespacesAndNewlines)
                                     settings.saveAPIKey()
                                 }
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -402,9 +401,10 @@ private struct SettingsView: View {
                 } else {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.shield")
+                            .font(.system(size: 12.5))
                             .foregroundStyle(.secondary)
                         Text("本地 Ollama 无需 API Key，确保本机 ollama serve 正在运行即可。")
-                            .font(.caption)
+                            .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
                     .padding(10)
@@ -417,12 +417,12 @@ private struct SettingsView: View {
                     )
                 }
 
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("Model 名称")
-                        .font(.caption.weight(.medium))
+                        .font(.system(size: 13, weight: .medium))
                     TextField(settings.activeProvider.defaultModel, text: $settings.modelName)
                         .textFieldStyle(.plain)
-                        .font(.system(.callout, design: .monospaced))
+                        .font(.system(size: 12.5, design: .monospaced))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
                         .background(Color(nsColor: .textBackgroundColor))
@@ -442,9 +442,9 @@ private struct SettingsView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: showAdvancedURL ? "chevron.down" : "chevron.right")
-                                .font(.caption2.weight(.semibold))
+                                .font(.system(size: 10, weight: .semibold))
                             Text("高级：自定义接口地址（Base URL）")
-                                .font(.caption)
+                                .font(.system(size: 11.5))
                         }
                         .foregroundStyle(.secondary)
                         .contentShape(Rectangle())
@@ -454,7 +454,7 @@ private struct SettingsView: View {
                     if showAdvancedURL {
                         TextField(settings.activeProvider.defaultBaseURL, text: $settings.baseURLString)
                             .textFieldStyle(.plain)
-                            .font(.system(.callout, design: .monospaced))
+                            .font(.system(size: 12.5, design: .monospaced))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 7)
                             .background(Color(nsColor: .textBackgroundColor))
@@ -480,20 +480,20 @@ private struct SettingsView: View {
             HStack {
                 if let msg = connectionMessage {
                     Text(msg)
-                        .font(.caption)
+                        .font(.system(size: 11.5))
                         .foregroundStyle(connectionSucceeded ? .green : .red)
                 } else {
                     Text("修改后自动保存，切换服务商互不覆盖")
-                        .font(.caption)
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button(isTestingConnection ? "测试中..." : "测试连通性") {
+                SubtleActionButton(
+                    title: isTestingConnection ? "测试中..." : "测试连通性",
+                    isDisabled: isTestingConnection
+                ) {
                     runConnectionTest()
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(isTestingConnection)
             }
         }
     }
@@ -519,23 +519,20 @@ private struct SettingsView: View {
 
             // Card 2: Response Style + Spacious Multi-line Prompt
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
+                HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("回答风格")
-                            .font(.callout.weight(.medium))
+                            .font(.system(size: 13, weight: .medium))
                         Text(styleSubtitle(settings.responseStyle))
-                            .font(.caption)
+                            .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Picker("", selection: $settings.responseStyle) {
-                        ForEach(ResponseStyle.allCases) { style in
-                            Text(style.displayName).tag(style)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 200)
+                    CleanSegmentedControl(
+                        options: ResponseStyle.allCases,
+                        selection: $settings.responseStyle,
+                        label: \.displayName
+                    )
                 }
 
                 Divider()
@@ -543,21 +540,18 @@ private struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("自定义系统提示词（可选）")
-                            .font(.caption.weight(.medium))
+                            .font(.system(size: 13, weight: .medium))
                         Spacer()
                         if !settings.customSystemPrompt.isEmpty {
                             Text("\(settings.customSystemPrompt.count) 字")
-                                .font(.caption2)
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
-                            Button("清空") {
+                            SubtleActionButton(title: "清空", compact: true) {
                                 settings.customSystemPrompt = ""
                             }
-                            .buttonStyle(.plain)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                         } else {
                             Text("支持多行规则，追加在全局指令之后")
-                                .font(.caption2)
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -565,14 +559,14 @@ private struct SettingsView: View {
                     ZStack(alignment: .topLeading) {
                         if settings.customSystemPrompt.isEmpty {
                             Text("例如：\n1. 始终用中文回答，保留英文专业术语\n2. 代码片段优先给出复杂度和边界风险")
-                                .font(.caption)
+                                .font(.system(size: 12))
                                 .foregroundStyle(.tertiary)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 7)
                                 .allowsHitTesting(false)
                         }
                         TextEditor(text: $settings.customSystemPrompt)
-                            .font(.callout)
+                            .font(.system(size: 12.5))
                             .scrollContentBackground(.hidden)
                             .padding(.horizontal, 4)
                             .padding(.vertical, 4)
@@ -586,7 +580,7 @@ private struct SettingsView: View {
                     )
                 }
             }
-            .padding(13)
+            .padding(14)
             .background(Color.secondary.opacity(0.06))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
@@ -599,9 +593,9 @@ private struct SettingsView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("多会话智能关联")
-                            .font(.callout.weight(.medium))
+                            .font(.system(size: 13, weight: .medium))
                         Text("划词时自动结合近期相似的历史摘要")
-                            .font(.caption)
+                            .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -615,21 +609,21 @@ private struct SettingsView: View {
 
                 HStack {
                     Text("本地已存 \(memoryCount) 条历史记忆")
-                        .font(.caption)
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                     Spacer()
-                    Button("清空记忆") {
+                    SubtleActionButton(
+                        title: "清空记忆",
+                        isDisabled: memoryCount == 0
+                    ) {
                         Task {
                             await memoryStore.clearAll()
                             memoryCount = 0
                         }
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(memoryCount == 0)
                 }
             }
-            .padding(13)
+            .padding(14)
             .background(Color.secondary.opacity(0.06))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(
@@ -650,18 +644,16 @@ private struct SettingsView: View {
                             .fill(isAccessibilityGranted ? Color.green : Color.orange)
                             .frame(width: 8, height: 8)
                         Text(isAccessibilityGranted ? "辅助功能权限：已授权" : "辅助功能权限：未授权")
-                            .font(.callout.weight(.semibold))
+                            .font(.system(size: 13, weight: .medium))
                     }
                     Text("用于跨应用读取选中文本与选区坐标。切回设置窗口时自动检测，无需手动刷新。")
-                        .font(.caption)
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("打开系统设置") {
+                SubtleActionButton(title: "打开系统设置") {
                     PermissionManager.shared.openAccessibilitySettings()
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
             .padding(14)
             .background(Color.secondary.opacity(0.06))
@@ -686,19 +678,17 @@ private struct SettingsView: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Blip v1.1.0")
-                        .font(.callout.weight(.semibold))
+                        .font(.system(size: 13, weight: .medium))
                     Text("选中文字，闪现一下，秒答即收")
-                        .font(.caption)
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("GitHub 主页") {
+                SubtleActionButton(title: "GitHub 主页") {
                     if let url = URL(string: "https://github.com/shuaihu-hao/blip") {
                         NSWorkspace.shared.open(url)
                     }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
             .padding(14)
             .background(Color.secondary.opacity(0.06))
@@ -826,6 +816,100 @@ private struct ProviderCardButton: View {
     }
 }
 
+// MARK: - Unified Subtle Controls (Zero-Flash Segmented + Cohesive Buttons)
+
+private struct CleanSegmentedControl<Option: Identifiable & Hashable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    let label: (Option) -> String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options) { option in
+                let isSelected = (selection == option)
+                Button {
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        selection = option
+                    }
+                } label: {
+                    Text(label(option))
+                        .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            isSelected
+                                ? Color(nsColor: .controlBackgroundColor)
+                                : Color.clear
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .shadow(color: isSelected ? Color.black.opacity(0.08) : .clear, radius: 1.5, y: 0.5)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(3)
+        .background(Color.secondary.opacity(0.11))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+private struct SubtleActionButton: View {
+    let title: String
+    var emphasized: Bool = false
+    var compact: Bool = false
+    var isDisabled: Bool = false
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(
+                    isDisabled
+                        ? Color.secondary.opacity(0.5)
+                        : (emphasized ? Color.accentColor : Color.primary.opacity(0.85))
+                )
+                .padding(.horizontal, compact ? 8 : 11)
+                .padding(.vertical, compact ? 3 : 5)
+                .background(backgroundColor)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(borderColor, lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isDisabled)
+        .onHover { hovering in
+            isHovering = hovering
+        }
+    }
+
+    private var backgroundColor: Color {
+        if isDisabled {
+            return Color.secondary.opacity(0.05)
+        }
+        if emphasized {
+            return isHovering ? Color.accentColor.opacity(0.18) : Color.accentColor.opacity(0.11)
+        }
+        return isHovering ? Color.primary.opacity(0.07) : Color(nsColor: .controlBackgroundColor)
+    }
+
+    private var borderColor: Color {
+        if isDisabled {
+            return Color.primary.opacity(0.06)
+        }
+        if emphasized {
+            return Color.accentColor.opacity(0.35)
+        }
+        return Color.primary.opacity(0.13)
+    }
+}
+
 // MARK: - Custom Hotkey Recorder Control
 
 private struct HotkeyRecorderRow: View {
@@ -840,17 +924,18 @@ private struct HotkeyRecorderRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text("当前快捷键")
+                Text("全局呼出快捷键")
+                    .font(.system(size: 13, weight: .medium))
                 Spacer()
                 Text(combo.displayLabel)
-                    .font(.system(.body, design: .monospaced).weight(.semibold))
+                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 3)
-                    .background(Color.secondary.opacity(0.14))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .background(Color(nsColor: .controlBackgroundColor))
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .strokeBorder(Color.primary.opacity(0.15), lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
                     )
             }
 
@@ -858,34 +943,30 @@ private struct HotkeyRecorderRow: View {
                 if isRecording {
                     HStack(spacing: 5) {
                         Image(systemName: "record.circle.fill")
+                            .font(.system(size: 11))
                             .foregroundStyle(.red)
                         Text("请直接按下新组合键（需含 ⌘/⌥/⌃，按 ESC 取消）")
-                            .font(.caption)
+                            .font(.system(size: 11.5))
                             .foregroundStyle(.primary)
                     }
                     Spacer()
-                    Button("取消") {
+                    SubtleActionButton(title: "取消") {
                         stopRecording()
                     }
-                    .controlSize(.small)
                 } else {
                     Text(hintText ?? "支持自定义任意包含 ⌘ / ⌥ / ⌃ 的组合键")
-                        .font(.caption)
+                        .font(.system(size: 11.5))
                         .foregroundStyle(hintText == nil ? Color.secondary : (isHintError ? Color.orange : Color.green))
                     Spacer()
-                    Button("重新录制") {
+                    SubtleActionButton(title: "重新录制", emphasized: true) {
                         startRecording()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-
-                    Button("恢复默认") {
+                    SubtleActionButton(title: "恢复默认") {
                         stopRecording()
                         combo = .defaultCombo
                         isHintError = false
                         hintText = "已恢复默认 \(HotkeyCombo.defaultCombo.displayLabel)"
                     }
-                    .controlSize(.small)
                 }
             }
         }
