@@ -429,11 +429,6 @@ struct AgentFloatingView: View {
                 Button("复制") {
                     viewModel.copyOutput()
                 }
-                .controlSize(.small)
-
-                Button("替换原文本") {
-                    viewModel.replaceSelectionWithOutput()
-                }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
             }
