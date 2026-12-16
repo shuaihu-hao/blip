@@ -32,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/shuaihu-hao/blip/main/MacOSAgentCor
 ```
 
 ### 方式二：下载 DMG 安装包
-前往 [Releases](https://github.com/shuaihu-hao/blip/releases/latest) 下载最新版 `Blip-1.1.0.dmg`，双击后将 `Blip.app` 拖入 `Applications` 即可。
+点击直接下载 [Blip-1.1.0.dmg](https://github.com/shuaihu-hao/blip/releases/download/v1.1.0/Blip-1.1.0.dmg)，双击后将 `Blip.app` 拖入 `Applications` 即可。
 
 ---
 
