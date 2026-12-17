@@ -15,6 +15,9 @@
   <a href="https://github.com/shuaihu-hao/blip/releases/tag/v1.1.0">
     <img src="https://img.shields.io/badge/Release-v1.1.0-3B82F6?style=flat-square" alt="Release v1.1.0" />
   </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-10B981?style=flat-square" alt="MIT License" />
+  </a>
 </p>
 
 <p align="center">
@@ -66,3 +69,9 @@ curl -fsSL https://raw.githubusercontent.com/shuaihu-hao/blip/main/MacOSAgentCor
 1. **配置模型**：点击顶部菜单栏 **Blip** 图标 → **设置模型与 API Key...**，选择 DeepSeek / OpenAI / 本地 Ollama 或自定义接口并填入 Key（可点击「测试连通性」验证）。
 2. **开启辅助功能权限**：在「系统设置 → 隐私与安全性 → 辅助功能」中勾选 **`Blip`**，即可自动抓取跨应用选中文本与光标坐标。
 3. **开始划词提问**：在任意应用中选中一段文字，按下 **`⌥⇧Space`**，立即体验。
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。
