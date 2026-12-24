@@ -12,8 +12,8 @@
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-14.0%2B-111827?style=flat-square&logo=apple" alt="macOS 14.0+" />
   <img src="https://img.shields.io/badge/Swift-Native-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift Native" />
-  <a href="https://github.com/shuaihu-hao/blip/releases/tag/v1.1.0">
-    <img src="https://img.shields.io/badge/Release-v1.1.0-3B82F6?style=flat-square" alt="Release v1.1.0" />
+  <a href="https://github.com/shuaihu-hao/blip/releases/tag/v1.1.1">
+    <img src="https://img.shields.io/badge/Release-v1.1.1-3B82F6?style=flat-square" alt="Release v1.1.1" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-MIT-10B981?style=flat-square" alt="MIT License" />
@@ -60,7 +60,7 @@ curl -fsSL https://raw.githubusercontent.com/shuaihu-hao/blip/main/MacOSAgentCor
 ```
 
 ### 方式二：下载 DMG 安装包
-点击直接下载 [Blip-1.1.0.dmg](https://github.com/shuaihu-hao/blip/releases/download/v1.1.0/Blip-1.1.0.dmg)，双击后将 `Blip.app` 拖入 `Applications` 即可。
+点击直接下载 [Blip-1.1.1.dmg](https://github.com/shuaihu-hao/blip/releases/download/v1.1.1/Blip-1.1.1.dmg)，双击后将 `Blip.app` 拖入 `Applications` 即可。
 
 ---
 

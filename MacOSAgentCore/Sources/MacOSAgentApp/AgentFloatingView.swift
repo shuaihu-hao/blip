@@ -248,6 +248,8 @@ final class AgentPanelViewModel {
 
 struct AgentFloatingView: View {
     @Bindable var viewModel: AgentPanelViewModel
+    @State private var isAutoScrollPaused: Bool = false
+    @State private var scrollToBottomNonce: Int = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -506,6 +508,37 @@ struct AgentFloatingView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
+            .background(
+                StreamingScrollBridge(
+                    isStreaming: viewModel.state == .streaming,
+                    contentVersion: viewModel.outputText.utf8.count,
+                    scrollToBottomNonce: scrollToBottomNonce,
+                    isAutoScrollPaused: $isAutoScrollPaused
+                )
+            )
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if isAutoScrollPaused && viewModel.state == .streaming {
+                Button {
+                    scrollToBottomNonce &+= 1
+                } label: {
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.primary.opacity(0.85))
+                        .frame(width: 26, height: 26)
+                        .background(.regularMaterial, in: Circle())
+                        .overlay(
+                            Circle()
+                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
+                        )
+                        .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+                }
+                .buttonStyle(.plain)
+                .help("滚动到底部")
+                .padding(.trailing, 14)
+                .padding(.bottom, 10)
+                .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -590,6 +623,303 @@ struct AgentFloatingView: View {
         .background(Color.secondary.opacity(0.05))
         .overlay(alignment: .top) {
             Divider().opacity(0.6)
+        }
+    }
+}
+
+// MARK: - Native NSScrollView Auto-Scroll Bridge
+
+private struct StreamingScrollBridge: NSViewRepresentable {
+    let isStreaming: Bool
+    let contentVersion: Int
+    let scrollToBottomNonce: Int
+    @Binding var isAutoScrollPaused: Bool
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(isAutoScrollPaused: $isAutoScrollPaused)
+    }
+
+    func makeNSView(context: Context) -> BridgeView {
+        let view = BridgeView()
+        let coordinator = context.coordinator
+        view.onAttach = { [weak coordinator] scrollView in
+            coordinator?.attach(to: scrollView)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: BridgeView, context: Context) {
+        context.coordinator.update(
+            isStreaming: isStreaming,
+            contentVersion: contentVersion,
+            nonce: scrollToBottomNonce,
+            from: nsView
+        )
+    }
+
+    static func dismantleNSView(_ nsView: BridgeView, coordinator: Coordinator) {
+        coordinator.tearDownObservers()
+    }
+
+    final class BridgeView: NSView {
+        var onAttach: ((NSScrollView) -> Void)?
+
+        override func viewDidMoveToSuperview() {
+            super.viewDidMoveToSuperview()
+            if let sv = enclosingScrollView {
+                onAttach?(sv)
+            }
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let sv = enclosingScrollView {
+                onAttach?(sv)
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator {
+        private var isAutoScrollPausedBinding: Binding<Bool>
+        private weak var scrollView: NSScrollView?
+        private weak var observedDocumentView: NSView?
+        private var boundsObserver: NSObjectProtocol?
+        private var frameObserver: NSObjectProtocol?
+        private var wheelMonitor: Any?
+
+        private var isStreaming: Bool = false
+        private var shouldAutoScroll: Bool = true
+        private var isProgrammaticScroll: Bool = false
+        private var lastTopOffset: CGFloat = 0
+        private var lastDocumentHeight: CGFloat = 0
+        private var lastNonce: Int = 0
+        private var lastContentVersion: Int = 0
+
+        init(isAutoScrollPaused: Binding<Bool>) {
+            self.isAutoScrollPausedBinding = isAutoScrollPaused
+        }
+
+        func attach(to scrollView: NSScrollView) {
+            if self.scrollView === scrollView {
+                attachDocumentObserverIfNeeded(in: scrollView)
+                return
+            }
+
+            tearDownObservers()
+            self.scrollView = scrollView
+
+            let clipView = scrollView.contentView
+            clipView.postsBoundsChangedNotifications = true
+            boundsObserver = NotificationCenter.default.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: clipView,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.handleBoundsDidChange()
+                }
+            }
+
+            attachDocumentObserverIfNeeded(in: scrollView)
+
+            wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                self?.handleWheelEvent(event)
+                return event
+            }
+
+            lastTopOffset = topOffset(in: scrollView)
+            lastDocumentHeight = scrollView.documentView?.bounds.height ?? 0
+        }
+
+        func update(isStreaming: Bool, contentVersion: Int, nonce: Int, from view: BridgeView) {
+            if let sv = view.enclosingScrollView {
+                attach(to: sv)
+            }
+
+            let wasStreaming = self.isStreaming
+            self.isStreaming = isStreaming
+
+            if nonce != lastNonce {
+                lastNonce = nonce
+                setAutoScroll(true)
+                if let sv = scrollView {
+                    scrollToBottom(in: sv, animated: true)
+                }
+                return
+            }
+
+            if isStreaming && !wasStreaming {
+                setAutoScroll(true)
+                scheduleScrollToBottomIfNeeded()
+                lastContentVersion = contentVersion
+                return
+            }
+
+            let contentChanged = contentVersion != lastContentVersion
+            lastContentVersion = contentVersion
+
+            if shouldAutoScroll && (isStreaming || (wasStreaming && !isStreaming)) && (contentChanged || !isStreaming) {
+                scheduleScrollToBottomIfNeeded()
+            }
+        }
+
+        private func attachDocumentObserverIfNeeded(in scrollView: NSScrollView) {
+            guard let docView = scrollView.documentView else { return }
+            if observedDocumentView === docView { return }
+            if let frameObserver {
+                NotificationCenter.default.removeObserver(frameObserver)
+                self.frameObserver = nil
+            }
+            observedDocumentView = docView
+            docView.postsFrameChangedNotifications = true
+            frameObserver = NotificationCenter.default.addObserver(
+                forName: NSView.frameDidChangeNotification,
+                object: docView,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.handleDocumentFrameDidChange()
+                }
+            }
+        }
+
+        func tearDownObservers() {
+            if let boundsObserver {
+                NotificationCenter.default.removeObserver(boundsObserver)
+                self.boundsObserver = nil
+            }
+            if let frameObserver {
+                NotificationCenter.default.removeObserver(frameObserver)
+                self.frameObserver = nil
+            }
+            if let wheelMonitor {
+                NSEvent.removeMonitor(wheelMonitor)
+                self.wheelMonitor = nil
+            }
+            observedDocumentView = nil
+        }
+
+        private func setAutoScroll(_ enabled: Bool) {
+            guard shouldAutoScroll != enabled else { return }
+            shouldAutoScroll = enabled
+            let paused = !enabled
+            DispatchQueue.main.async { [binding = isAutoScrollPausedBinding] in
+                if binding.wrappedValue != paused {
+                    binding.wrappedValue = paused
+                }
+            }
+        }
+
+        private func handleWheelEvent(_ event: NSEvent) {
+            guard let scrollView,
+                  let window = scrollView.window,
+                  event.window === window else { return }
+            let loc = scrollView.convert(event.locationInWindow, from: nil)
+            guard scrollView.bounds.contains(loc) else { return }
+            guard let doc = scrollView.documentView,
+                  doc.bounds.height > scrollView.contentView.bounds.height + 1 else { return }
+
+            if event.scrollingDeltaY > 0 {
+                // User scrolled upward — pause auto-scroll immediately.
+                setAutoScroll(false)
+            } else if event.scrollingDeltaY < 0, !shouldAutoScroll {
+                if distanceFromBottom(in: scrollView) <= 16 {
+                    setAutoScroll(true)
+                }
+            }
+        }
+
+        private func handleBoundsDidChange() {
+            guard let scrollView, !isProgrammaticScroll else { return }
+            guard let doc = scrollView.documentView else { return }
+
+            let isScrollable = doc.bounds.height > scrollView.contentView.bounds.height + 1
+            let newTop = topOffset(in: scrollView)
+            let distBottom = distanceFromBottom(in: scrollView)
+            defer { lastTopOffset = newTop }
+
+            guard isScrollable else {
+                setAutoScroll(true)
+                return
+            }
+
+            if newTop < lastTopOffset - 0.5 && distBottom > 1 {
+                setAutoScroll(false)
+            } else if !shouldAutoScroll && newTop > lastTopOffset + 0.5 && distBottom <= 16 {
+                setAutoScroll(true)
+            }
+        }
+
+        private func handleDocumentFrameDidChange() {
+            guard let scrollView, let doc = scrollView.documentView else { return }
+            let newHeight = doc.bounds.height
+            let grew = newHeight > lastDocumentHeight + 0.5
+            lastDocumentHeight = newHeight
+
+            if shouldAutoScroll && isStreaming && grew {
+                scrollToBottom(in: scrollView, animated: false)
+            }
+        }
+
+        private func scheduleScrollToBottomIfNeeded() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.shouldAutoScroll, let sv = self.scrollView else { return }
+                if self.distanceFromBottom(in: sv) > 0.5 {
+                    self.scrollToBottom(in: sv, animated: false)
+                }
+            }
+        }
+
+        private func topOffset(in scrollView: NSScrollView) -> CGFloat {
+            guard let doc = scrollView.documentView else { return 0 }
+            let visible = scrollView.contentView.documentVisibleRect
+            return doc.isFlipped
+                ? (visible.minY - doc.bounds.minY)
+                : (doc.bounds.maxY - visible.maxY)
+        }
+
+        private func distanceFromBottom(in scrollView: NSScrollView) -> CGFloat {
+            guard let doc = scrollView.documentView else { return 0 }
+            let visible = scrollView.contentView.documentVisibleRect
+            guard doc.bounds.height > visible.height else { return 0 }
+            return doc.isFlipped
+                ? max(0, doc.bounds.maxY - visible.maxY)
+                : max(0, visible.minY - doc.bounds.minY)
+        }
+
+        private func scrollToBottom(in scrollView: NSScrollView, animated: Bool) {
+            guard let doc = scrollView.documentView else { return }
+            let clipView = scrollView.contentView
+            let docBounds = doc.bounds
+            let visibleHeight = clipView.bounds.height
+            guard docBounds.height > visibleHeight else { return }
+
+            let targetY: CGFloat = doc.isFlipped
+                ? max(docBounds.minY, docBounds.maxY - visibleHeight)
+                : docBounds.minY
+            let targetPoint = NSPoint(x: clipView.bounds.origin.x, y: targetY)
+
+            isProgrammaticScroll = true
+            if animated {
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.16
+                    context.allowsImplicitAnimation = true
+                    clipView.animator().setBoundsOrigin(targetPoint)
+                    scrollView.reflectScrolledClipView(clipView)
+                } completionHandler: { [weak self] in
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.lastTopOffset = self.topOffset(in: scrollView)
+                        self.isProgrammaticScroll = false
+                    }
+                }
+            } else {
+                clipView.setBoundsOrigin(targetPoint)
+                scrollView.reflectScrolledClipView(clipView)
+                lastTopOffset = topOffset(in: scrollView)
+                isProgrammaticScroll = false
+            }
         }
     }
 }
